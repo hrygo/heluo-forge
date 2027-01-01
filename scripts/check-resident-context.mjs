@@ -124,8 +124,12 @@ function readBuildTopologyFromObject(raw) {
       if (z && z !== profile) continue;
       if (ext === 'forge-engineering-bundle') {
         set.add('forge-engineering-bundle');
-        set.add('forge-plugin-gitee');
-        set.add('forge-plugin-devops');
+        for (const child of ['forge-plugin-gitee', 'forge-plugin-devops']) {
+          if (disabledExtensions.has(child)) continue;
+          const childZone = zones[child];
+          if (childZone && childZone !== profile) continue;
+          set.add(child);
+        }
       } else {
         set.add(ext);
       }
@@ -139,9 +143,16 @@ function readBuildTopologyFromObject(raw) {
   };
 }
 
-function readBuildTopology(root) {
+function readBuildTopology(root, desktopExtensionsOverride = undefined) {
   const buildJsonPath = join(root, 'deploy', 'build.json');
   const raw = existsSync(buildJsonPath) ? JSON.parse(readFileSync(buildJsonPath, 'utf8')) : { build: {} };
+  if (desktopExtensionsOverride !== undefined) {
+    const extStr = Array.isArray(desktopExtensionsOverride)
+      ? desktopExtensionsOverride.join(', ')
+      : String(desktopExtensionsOverride ?? '');
+    const merged = { ...raw, build: { ...(raw?.build ?? {}), desktopExtensions: extStr } };
+    return readBuildTopologyFromObject(merged);
+  }
   return readBuildTopologyFromObject(raw);
 }
 
@@ -228,7 +239,7 @@ function collectFetchedUpstreamSkills(fetchedSkillDirs, { coldSkillBodySoftWarnT
   return { bundles, violations, warnings };
 }
 
-async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDirs, config = {} }) {
+async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDirs, desktopExtensionsOverride, config = {} }) {
   const paramUniquenessWarnThreshold = typeof config.paramUniquenessWarnThreshold === 'number'
     ? config.paramUniquenessWarnThreshold
     : 0.6;
@@ -321,7 +332,7 @@ async function collectCurrentState({ root, pendingSet, pkgFilter, fetchedSkillDi
     warnings.push(...fetched.warnings);
   }
 
-  const topology = readBuildTopology(root);
+  const topology = readBuildTopology(root, desktopExtensionsOverride);
   const profiles = {};
   for (const profile of ['office', 'dev']) {
     const enabled = topology[profile];
@@ -461,6 +472,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   let root = REPO_ROOT;
   let fetchedSkillDirs;
+  let desktopExtensionsOverride;
   let nowIso = opts.now ?? new Date().toISOString();
   const scope = opts.postFetch ? 'post-fetch' : 'static';
 
@@ -469,6 +481,7 @@ async function main() {
     const payload = JSON.parse(stdinText);
     root = resolve(payload.root ?? REPO_ROOT);
     fetchedSkillDirs = payload.fetchedSkillDirs ?? [];
+    desktopExtensionsOverride = payload.desktopExtensions;
     nowIso = payload.now ?? nowIso;
   }
 
@@ -488,6 +501,7 @@ async function main() {
     pendingSet,
     pkgFilter: opts.pkg,
     fetchedSkillDirs,
+    desktopExtensionsOverride,
     config,
   });
 

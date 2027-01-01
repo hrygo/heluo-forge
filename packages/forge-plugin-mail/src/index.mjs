@@ -5,7 +5,7 @@
  * `ctx.inject(['policy'])`, `ctx.inject(['webServer'])`) with zero synchronous network calls
  * on startup (`AGENTS.md §4`, `CORP-DSH-DESIGN-040K §3`).
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connection-admission';
 
@@ -16,8 +16,9 @@ import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { createBodyPrefetcher } from './domain/body-prefetch.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createMailWorkspaceController } from './domain/mail-workspace.mjs';
+import { recoverStuckRecallRequests } from './domain/recall.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
-import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
+import { resolveIamIdentity, resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
 import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
 import { registerMailSkill } from './skill.mjs';
@@ -236,6 +237,7 @@ export function apply(ctx, rawConfig = {}) {
         lastLiveAccountId = live.accountId;
       }
       startKeepalive();
+      coordinator?.schedulePendingJobs?.({ accountId: live?.accountId ?? null });
     },
     onAuthorizing() {
       hasSeenActiveAuth = true;
@@ -313,8 +315,11 @@ export function apply(ctx, rawConfig = {}) {
       return Boolean(live && live.accountId === accountId);
     },
     isMailConnected: isConnectedForAccount,
+    onSessionExpired: () => authController?.markSessionExpired?.(),
+    onAccountMismatch: () => authController?.markAccountMismatch?.(),
     clock,
   });
+  recoverStuckRecallRequests(db, { clock });
 
   let iamWatchDisposer = () => {};
   let isTornDown = false;
@@ -343,6 +348,15 @@ export function apply(ctx, rawConfig = {}) {
         for await (const view of iamSvc.watch(controller.signal)) {
           if (controller.signal.aborted || isTornDown || iamRef !== iamSvc) break;
           const viewReady = view?.signedIn === true && (view?.state === undefined || view.state === 'ready');
+          if (viewReady && typeof iamSvc.resolveIdentityProfile === 'function') {
+            try {
+              if (!iamSvc.getIdentityProfile?.()) {
+                await iamSvc.resolveIdentityProfile();
+              }
+            } catch {
+              // Best-effort profile warm-up; callers retry asynchronously.
+            }
+          }
           const live = viewReady ? resolveLiveIamAccount() : null;
           if (!viewReady || !live) {
             if (hasSeenActiveAuth || lastIdentityKey !== null || lastLiveAccountId !== null) {
@@ -477,9 +491,17 @@ export function apply(ctx, rawConfig = {}) {
     return { detected: true, pluginId };
   };
 
+  const protectedWorkspaceDirs = [
+    profileContext?.dir ?? null,
+    dbPath && dbPath !== ':memory:' ? dirname(dbPath) : null,
+    typeof rawConfig?.attachmentRootDir === 'string' ? rawConfig.attachmentRootDir : null,
+    process.env.DSH_HOME ?? null,
+  ].filter(Boolean);
+
   const mailWorkspace = createMailWorkspaceController({
     db,
     getWorkspaceRegistry: () => workspaceRegistryRef,
+    protectedDirs: protectedWorkspaceDirs,
     ...(typeof rawConfig?.resolveDocumentsDir === 'function' ? { resolveDocumentsDir: rawConfig.resolveDocumentsDir } : {}),
     ...(typeof rawConfig?.homeDir === 'string' ? { homeDir: rawConfig.homeDir } : {}),
     ...(typeof rawConfig?.platform === 'string' ? { platform: rawConfig.platform } : {}),
@@ -527,7 +549,7 @@ export function apply(ctx, rawConfig = {}) {
   const mailTools = buildMailTools({
     db,
     authController,
-    resolveIdentity: resolveLiveIamAccount,
+    resolveIdentity: () => resolveIamIdentity({ getIam: () => iamRef, getMailConfig: () => mailConfig, clock }),
     getPolicy: () => policyRef,
     getDevopsWorkbench: () => devopsWorkbenchRef,
     getGiteeAdapter: () => giteeAdapterRef,
@@ -573,6 +595,7 @@ export function apply(ctx, rawConfig = {}) {
   const mailActionCardKind = createMailActionCardKind({
     db,
     resolveIdentity: resolveLiveIamAccount,
+    resolveIdentityAsync: () => resolveIamIdentity({ getIam: () => iamRef, getMailConfig: () => mailConfig, clock }),
     isConnected: isConnectedForAccount,
     ensureBinding: (identity) => {
       ensureAccountBinding(db, {

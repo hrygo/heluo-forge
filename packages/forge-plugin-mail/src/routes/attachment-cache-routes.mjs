@@ -383,6 +383,7 @@ export async function handleAttachmentCacheRoutes({
           'content-disposition': buildSafeContentDisposition('inline', pdfName),
           'x-content-type-options': 'nosniff',
           'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'",
           'x-fmail-preview-engine': 'office-kit',
           'x-fmail-missing-fonts': encodeURIComponent(JSON.stringify(rendered.missingFonts)),
         });

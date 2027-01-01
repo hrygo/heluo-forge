@@ -175,6 +175,13 @@ export async function confirmRecallRequest(db, { accountId, recallId, transport,
     ) {
       throw new MailError('TRANSPORT_UNAVAILABLE');
     }
+    const claimIso = toIsoUtc(clock());
+    const claimUpd = db.prepare(
+      "UPDATE mail_recall_request SET state = 'submitting', updated_at = ? WHERE account_id = ? AND recall_id = ? AND state = 'pending_approval'",
+    ).run(claimIso, accountId, id);
+    if (Number(claimUpd.changes ?? 0) !== 1) {
+      throw new MailError('STALE_REVISION', { details: { reason: 'submitting' } });
+    }
     inFlightRecallConfirmIds.add(lockKey);
     return { recallId: row.recall_id, serverMid: row.server_mid };
   });
@@ -218,7 +225,7 @@ export async function confirmRecallRequest(db, { accountId, recallId, transport,
     const upd = db.prepare(
       `UPDATE mail_recall_request
        SET state = ?, recipients_result_json = ?, error_code = ?, updated_at = ?
-       WHERE account_id = ? AND recall_id = ? AND state = 'pending_approval'`,
+       WHERE account_id = ? AND recall_id = ? AND state = 'submitting'`,
     ).run(nextState, JSON.stringify(recipientsResult), errorCode, nowIso, accountId, claimed.recallId);
     if (Number(upd.changes ?? 0) !== 1) {
       throw new MailError('STALE_REVISION');
@@ -249,6 +256,9 @@ export function cancelRecallRequest(db, { accountId, recallId, clock = () => Dat
       'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
     ).get(accountId, id);
     if (!row) throw new MailError('NOT_FOUND');
+    if (row.state === 'submitting') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'submitting' } });
+    }
     if (row.state !== 'pending_approval') {
       return formatRecallRow(row);
     }
@@ -411,4 +421,23 @@ export function resolveRecallRequest(db, {
     ).get(accountId, id);
     return formatRecallRow(updated);
   });
+}
+
+/**
+ * Startup recovery: any recall row stuck in `'submitting'` after a process
+ * crash transitions conservatively to `'recall_unverified'` so it is NEVER
+ * auto-retried.
+ */
+export function recoverStuckRecallRequests(db, { clock = () => Date.now() } = {}) {
+  const nowIso = toIsoUtc(clock());
+  try {
+    const res = db.prepare(
+      `UPDATE mail_recall_request
+       SET state = 'recall_unverified', error_code = 'RECALL_UNVERIFIED', updated_at = ?
+       WHERE state = 'submitting'`,
+    ).run(nowIso);
+    return Number(res.changes ?? 0);
+  } catch {
+    return 0;
+  }
 }

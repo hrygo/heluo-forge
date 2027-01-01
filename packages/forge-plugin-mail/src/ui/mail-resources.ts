@@ -249,12 +249,17 @@ export function projectMessageResource(
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== 'string' || !r.id) return null;
   const spamState = normSpamState(r.spamState);
+  // Defense-in-depth: cross-plugin resources NEVER expose spam or unknown messages.
+  if (spamState !== 'clean') return null;
   const bodyText = sanitizePlainBody(r, spamState);
-  const snippet = spamState !== 'clean'
-    ? ''
-    : (typeof r.snippet === 'string' ? r.snippet : bodyText.replace(/\s+/gu, ' ').trim().slice(0, 200));
+  const snippet = typeof r.snippet === 'string'
+    ? r.snippet
+    : bodyText.replace(/\s+/gu, ' ').trim().slice(0, 200);
   const attachments = Array.isArray(r.attachments) ? r.attachments : [];
-  const hasAttachment = Boolean(r.hasAttachment) || attachments.length > 0;
+  const attachmentCount = typeof r.attachmentCount === 'number' && Number.isFinite(r.attachmentCount)
+    ? Math.max(0, Math.trunc(r.attachmentCount))
+    : attachments.length;
+  const hasAttachment = Boolean(r.hasAttachment) || attachmentCount > 0;
   return {
     kind: 'message',
     uri,
@@ -274,7 +279,7 @@ export function projectMessageResource(
     bodyHydrated: r.bodyHydrated === true,
     bodyUnavailableReason: typeof r.bodyUnavailableReason === 'string' ? r.bodyUnavailableReason : null,
     hasAttachment,
-    attachmentCount: attachments.length,
+    attachmentCount,
     priority: normPriority(r.priority),
     prioritySource: typeof r.prioritySource === 'string' ? r.prioritySource : 'system_default',
     triageState: typeof r.triageState === 'string' ? r.triageState : 'open',
@@ -299,12 +304,13 @@ export function projectThreadResource(
     const item = entry as Record<string, unknown>;
     if (typeof item.id !== 'string' || !item.id) continue;
     const spamState = normSpamState(item.spamState);
+    if (spamState !== 'clean') continue;
     messages.push({
       id: item.id,
       folderId: typeof item.folderId === 'string' ? item.folderId : '',
       from: normAddress(item.from),
       subject: typeof item.subject === 'string' ? item.subject : '',
-      snippet: spamState !== 'clean' ? '' : (typeof item.snippet === 'string' ? item.snippet : ''),
+      snippet: typeof item.snippet === 'string' ? item.snippet : '',
       receivedAt: typeof item.receivedAt === 'string' ? item.receivedAt : '',
       isRead: item.isRead === true,
       spamState,
@@ -389,6 +395,12 @@ function errorCodeMessage(code: string): string {
       return '当前账号尚未绑定邮箱。';
     case 'INVALID_RESOURCE_URI':
       return '无效的邮件资源地址。';
+    case 'DLP_BLOCKED':
+      return '邮件内容命中内容安全阻断规则，已拒绝输出。';
+    case 'DLP_CONFIRM_REQUIRED':
+      return '邮件内容命中安全确认规则，请前往小原邮件工作台查看。';
+    case 'SAFETY_UNAVAILABLE':
+      return '内容安全策略暂不可用，已拒绝输出邮件资源。';
     case 'TRANSPORT_UNAVAILABLE':
       return '邮件服务暂不可用，请稍后重试。';
     default:
@@ -410,9 +422,14 @@ function isIamBlocked(snapshot: MailStoreSnapshot): boolean {
   return Boolean(snapshot.iamDenied) || !resolveMailAccess(snapshot).canBrowseLocal;
 }
 
+export interface MailResourceInvalidation {
+  readonly kind?: 'message' | 'thread' | 'attachments' | 'summary';
+  readonly messageId?: string;
+}
+
 export function createMailResourceProvider(options: {
   store: MailResourceStoreFace;
-  subscribeInvalidations?: (listener: () => void) => () => void;
+  subscribeInvalidations?: (listener: (scope?: MailResourceInvalidation | null) => void) => () => void;
 }): MailResourceProvider {
   const { store, subscribeInvalidations } = options;
 
@@ -430,10 +447,10 @@ export function createMailResourceProvider(options: {
     }
     const encodedId = encodeURIComponent(parsed.messageId);
     const endpoint = parsed.kind === 'message'
-      ? `/messages/${encodedId}`
+      ? `/resources/messages/${encodedId}`
       : (parsed.kind === 'thread'
-        ? `/messages/${encodedId}/thread`
-        : `/messages/${encodedId}/attachments`);
+        ? `/resources/messages/${encodedId}/thread`
+        : `/resources/messages/${encodedId}/attachments`);
     const access = resolveMailAccess(snap);
     let res: { ok: true; status: number; data: unknown } | { ok: false; status: number; code: string; details?: Record<string, unknown> };
     try {
@@ -539,7 +556,17 @@ export function createMailResourceProvider(options: {
         }
       });
       const unsubInvalidations = typeof subscribeInvalidations === 'function'
-        ? subscribeInvalidations(() => scheduleWake(false))
+        ? subscribeInvalidations((scope) => {
+          if (scope) {
+            if (scope.kind && scope.kind !== parsed.kind) {
+              if (!(scope.kind === 'message' && parsed.kind === 'thread')) return;
+            }
+            if (scope.messageId && parsed.kind !== 'summary' && scope.messageId !== parsed.messageId) {
+              return;
+            }
+          }
+          scheduleWake(false);
+        })
         : () => {};
       signal?.addEventListener?.('abort', onAbort, { once: true });
 

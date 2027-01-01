@@ -63,7 +63,8 @@ export async function handleAuthRoutes({
     if (typeof authController.disconnect !== 'function') {
       throw new MailError('TRANSPORT_UNAVAILABLE');
     }
-    const out = await authController.disconnect(identity);
+    // Delete any DSH scheduled briefing BEFORE `authController.disconnect` purges
+    // `mail_daily_schedule` and `account_binding` (avoids FK failure & orphan tasks).
     if (identity?.ok && identity.accountId) {
       try {
         const schedule = typeof getSchedule === 'function' ? getSchedule() : null;
@@ -73,6 +74,9 @@ export async function handleAuthRoutes({
       } catch {
         // Best-effort schedule cleanup during disconnect; never block disconnect completion.
       }
+    }
+    const out = await authController.disconnect(identity);
+    if (identity?.ok && identity.accountId) {
       attachmentStore?.purgeAccountFiles?.(identity.accountId);
       if (db && typeof db.prepare === 'function') {
         try {

@@ -186,6 +186,8 @@ export interface MailAttachmentCacheStats {
   failedCount: number;
   protectedCount: number;
   autoDownloadMaxBytes: number;
+  freeDiskBytes?: number | null;
+  diskLow?: boolean;
 }
 
 export interface MailFolder {
@@ -669,7 +671,7 @@ export interface RightPaneTarget {
   prefillNonce?: number;
 }
 
-export type ChatSendCardPhase = 'draft' | 'undo_countdown' | 'sent' | 'sent_unknown' | 'blocked';
+export type ChatSendCardPhase = 'draft' | 'undo_countdown' | 'sending' | 'sent' | 'sent_unknown' | 'blocked';
 
 export interface ChatSendCardState {
   phase: ChatSendCardPhase;
@@ -959,6 +961,10 @@ export interface MailSharedStore {
   }): Promise<MailMessageSessionLink | null>;
   setEmbeddedChatOpen?(open: boolean): void;
   notifySafeListsChanged?(): void;
+  notifyResourceInvalidated?(scope?: {
+    readonly kind?: 'message' | 'thread' | 'attachments' | 'summary';
+    readonly messageId?: string;
+  } | null): void;
   setEmbeddedChatState?(patch: Partial<MailEmbeddedChatState>): void;
   closeEmbeddedChat?(): void;
   updateEmbeddedLinkedContext?(ctx: MailLinkedContext | null): void;

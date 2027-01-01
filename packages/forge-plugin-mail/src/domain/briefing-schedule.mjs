@@ -201,12 +201,12 @@ function isOwnedLegacyTask(item, accountId) {
   return item.title === scheduleTagForAccount(accountId) && item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT;
 }
 
-async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc() }) {
+async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc(), persistMatch = true }) {
   const stored = readStoredScheduleRow(db, accountId);
   if (stored?.schedule_id) {
     const viewed = await schedule.view({ id: stored.schedule_id });
     if (viewed?.code === 'schedule_not_found') {
-      deleteStoredScheduleRow(db, accountId);
+      if (persistMatch) deleteStoredScheduleRow(db, accountId);
       return null;
     }
     if (viewed && typeof viewed === 'object' && !viewed.code) {
@@ -227,13 +227,15 @@ async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc() }
   } catch {
     // Keep list snapshot if view transiently fails.
   }
-  saveStoredScheduleRow(db, {
-    accountId,
-    scheduleId: detail.id,
-    title: detail.title ?? scheduleTagForAccount(accountId),
-    prompt: detail.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
-    nowIso,
-  });
+  if (persistMatch) {
+    saveStoredScheduleRow(db, {
+      accountId,
+      scheduleId: detail.id,
+      title: detail.title ?? scheduleTagForAccount(accountId),
+      prompt: detail.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
+      nowIso,
+    });
+  }
   return detail;
 }
 
@@ -395,7 +397,7 @@ export async function runBriefingScheduleNow({ schedule, db, accountId, clock = 
 export async function deleteBriefingSchedule({ schedule, db, accountId, clock = () => Date.now() }) {
   assertAvailable(schedule);
   const nowIso = toIsoUtc(clock());
-  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
+  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso, persistMatch: false });
   if (!existing) throw new MailError('NOT_FOUND');
   try {
     const res = await schedule.edit({

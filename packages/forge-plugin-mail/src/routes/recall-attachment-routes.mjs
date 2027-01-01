@@ -8,6 +8,7 @@ import { isIP } from 'node:net';
 
 import { handleAttachmentCacheRoutes } from './attachment-cache-routes.mjs';
 import { appendAuditEvent } from '../domain/audit.mjs';
+import { looksLikeActiveMarkup, sniffBinaryMime } from '../domain/attachment-preview.mjs';
 import {
   cancelRecallRequest,
   confirmRecallRequest,
@@ -488,8 +489,12 @@ export async function handleRecallAttachmentRoutes({
       if (!finalMime || !finalBuffer) {
         throw remoteImageBlockedError();
       }
+      const sniffedImageMime = sniffBinaryMime(finalBuffer);
+      if (!sniffedImageMime || !ALLOWED_REMOTE_IMAGE_MIMES.has(sniffedImageMime) || looksLikeActiveMarkup(finalBuffer)) {
+        throw remoteImageBlockedError();
+      }
       res.writeHead(200, {
-        'content-type': finalMime,
+        'content-type': sniffedImageMime,
         'content-length': String(finalBuffer.byteLength),
         'x-content-type-options': 'nosniff',
         'cache-control': 'private, max-age=300',

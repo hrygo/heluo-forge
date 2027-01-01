@@ -18,7 +18,7 @@ import {
   listBriefings,
 } from './domain/briefing-prep.mjs';
 import { listCommitments } from './domain/commitments.mjs';
-import { evaluateContextEgress } from './domain/context-egress.mjs';
+import { evaluateContextEgress, DLP_CONFIRM_REDACTED_PLACEHOLDER, scanToolItemsEgress, stripBidiControls } from './domain/context-egress.mjs';
 import { classifySenderDomain, extractSafeEntities, resolveInternalDomains } from './domain/entities.mjs';
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
@@ -220,8 +220,21 @@ export function buildMailTools({
   ensureBinding,
   clock = () => Date.now(),
 }) {
-  function gateAccess() {
-    const identity = resolveIdentity();
+  async function gateAccess() {
+    let raw = null;
+    try {
+      raw = await resolveIdentity?.();
+    } catch (err) {
+      if (err && typeof err === 'object' && err.code === 'IAM_DENIED') {
+        raw = { ok: false };
+      } else {
+        throw err;
+      }
+    }
+    // Support legacy unit-test stubs that return a bare identity object without `ok`.
+    const identity = raw && typeof raw === 'object' && !('ok' in raw)
+      ? { ok: true, ...raw }
+      : raw;
     if (!identity?.ok) {
       return {
         ok: false,
@@ -243,6 +256,37 @@ export function buildMailTools({
     }
     const accountId = ensureBinding(identity);
     return { ok: true, identity, auth, accountId, webmailHost };
+  }
+
+  function policyOf() {
+    return typeof getPolicy === 'function' ? getPolicy() : null;
+  }
+
+  function safetyUnavailableEnvelope() {
+    return {
+      ok: false,
+      status: 'blocked',
+      code: 'SAFETY_UNAVAILABLE',
+      message: '内容安全策略暂不可用，已拒绝返回邮件摘要。',
+    };
+  }
+
+  function cleanMsgSummaryItem(m) {
+    return {
+      ...m,
+      subject: stripBidiControls(m?.subject ?? ''),
+      snippet: stripBidiControls(m?.snippet ?? ''),
+      from: m?.from ? { name: stripBidiControls(m.from.name ?? ''), email: stripBidiControls(m.from.email ?? '') } : { name: '', email: '' },
+    };
+  }
+
+  function redactMsgSummaryItem(m) {
+    return {
+      ...m,
+      subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+      snippet: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+      ...(Array.isArray(m?.attachments) ? { attachments: [] } : {}),
+    };
   }
 
   const rawDefs = [
@@ -274,7 +318,7 @@ export function buildMailTools({
         },
       },
       async execute() {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const nowMs = clock();
         const counts = queryQuickCounts(db, access.accountId, new Date(nowMs).toISOString(), nowMs);
@@ -337,30 +381,56 @@ export function buildMailTools({
         },
       },
       async execute() {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs: clock() });
-        const topCommitments = snap.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
-          id: c.id,
-          title: c.title,
-          deadlineDate: c.deadlineDate,
-          reminderTier: c.reminderTier,
-          counts: c.counts,
-          canComplete: c.canComplete,
-        }));
+        const policy = policyOf();
+        const focusScan = scanToolItemsEgress({
+          policy,
+          items: snap.focusMessages,
+          extractText: (m) => [m?.subject, m?.from?.name, m?.from?.email, m?.snippet].filter(Boolean).join('\n'),
+          sanitizeItem: cleanMsgSummaryItem,
+          redactItem: redactMsgSummaryItem,
+        });
+        if (!focusScan.allowed) return safetyUnavailableEnvelope();
+        const unreadScan = scanToolItemsEgress({
+          policy,
+          items: snap.todayUnreadMessages ?? [],
+          extractText: (m) => [m?.subject, m?.from?.name, m?.from?.email, m?.snippet].filter(Boolean).join('\n'),
+          sanitizeItem: cleanMsgSummaryItem,
+          redactItem: redactMsgSummaryItem,
+        });
+        if (!unreadScan.allowed) return safetyUnavailableEnvelope();
+        const commitScan = scanToolItemsEgress({
+          policy,
+          items: snap.outstandingCommitments.slice(0, PREVIEW_LIMIT),
+          extractText: (c) => String(c?.title ?? ''),
+          sanitizeItem: (c) => ({
+            id: c.id,
+            title: stripBidiControls(c.title ?? ''),
+            deadlineDate: c.deadlineDate,
+            reminderTier: c.reminderTier,
+            counts: c.counts,
+            canComplete: c.canComplete,
+          }),
+          redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+        });
+        if (!commitScan.allowed) return safetyUnavailableEnvelope();
         return {
           ok: true,
           ...snap,
+          focusMessages: focusScan.items,
+          todayUnreadMessages: unreadScan.items,
           viewCounts: {
             today:
               snap.views.today.todos.length
-              + snap.focusMessages.length
+              + focusScan.items.length
               + snap.views.today.urgentCommitments.length
               + snap.pendingConfirmations.length,
             waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
             following: snap.views.following.todos.length,
           },
-          outstandingCommitments: topCommitments,
+          outstandingCommitments: commitScan.items,
         };
       },
     },
@@ -426,7 +496,7 @@ export function buildMailTools({
         },
       },
       async execute(args) {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const result = unifiedSearch(db, {
           accountId: access.accountId,
@@ -441,7 +511,44 @@ export function buildMailTools({
           includeBodyExcerpt: false,
           limit: Math.min(20, Math.max(1, Number(args?.limit) || 10)),
         });
-        return { ok: true, ...result };
+        const policy = policyOf();
+        const mailScan = scanToolItemsEgress({
+          policy,
+          items: result.mail ?? [],
+          extractText: (m) => [
+            m?.subject,
+            m?.from?.name,
+            m?.from?.email,
+            m?.snippet,
+            ...(Array.isArray(m?.attachments) ? m.attachments.map((a) => a?.name ?? a?.fileName ?? '') : []),
+          ].filter(Boolean).join('\n'),
+          sanitizeItem: cleanMsgSummaryItem,
+          redactItem: redactMsgSummaryItem,
+        });
+        if (!mailScan.allowed) return safetyUnavailableEnvelope();
+        const todoScan = scanToolItemsEgress({
+          policy,
+          items: result.todos ?? [],
+          extractText: (t) => [t?.title, t?.waitingOn].filter(Boolean).join('\n'),
+          sanitizeItem: (t) => ({ ...t, title: stripBidiControls(t?.title ?? ''), waitingOn: stripBidiControls(t?.waitingOn ?? '') }),
+          redactItem: (t) => ({ ...t, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, waitingOn: '' }),
+        });
+        if (!todoScan.allowed) return safetyUnavailableEnvelope();
+        const knowScan = scanToolItemsEgress({
+          policy,
+          items: result.knowledge ?? [],
+          extractText: (c) => [c?.title, c?.content, c?.summary].filter(Boolean).join('\n'),
+          sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+          redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, ...(c?.content !== undefined ? { content: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}), ...(c?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}) }),
+        });
+        if (!knowScan.allowed) return safetyUnavailableEnvelope();
+        return {
+          ok: true,
+          ...result,
+          mail: mailScan.items,
+          todos: todoScan.items,
+          knowledge: knowScan.items,
+        };
       },
     },
     {
@@ -510,7 +617,7 @@ export function buildMailTools({
       async execute(args, exec) {
         const signal = exec?.signal ?? null;
         throwIfAborted(signal);
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const messageId = typeof args?.messageId === 'string' ? args.messageId.trim() : '';
         if (!messageId) {
@@ -616,7 +723,6 @@ export function buildMailTools({
             ...(egress.code === 'DLP_CONFIRM_REQUIRED' ? {
               messageId,
               folderId: anchorRow.folder_id ?? '',
-              subject: entries[0]?.subject ?? '',
             } : {}),
             message: egress.code === 'DLP_CONFIRM_REQUIRED'
               ? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台确认后再交接分析。'
@@ -712,33 +818,100 @@ export function buildMailTools({
         },
       },
       async execute(args) {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
+        let payload;
         if (args?.sinceHours !== undefined) {
           const briefing = buildDeterministicBriefing(db, {
             accountId: access.accountId,
             sinceHours: args.sinceHours,
             nowMs: clock(),
           });
-          return { ok: true, ...briefing, mode: 'window_preview', persistedRunId: null, batchSeq: null };
+          payload = { ...briefing, mode: 'window_preview', persistedRunId: null, batchSeq: null };
+        } else {
+          const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
+          if (latest) {
+            const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
+            payload = {
+              persistedRunId: latest.runId,
+              reportDate: latest.reportDate,
+              batchSeq: latest.batchSeq,
+              ...persisted,
+            };
+          } else {
+            const briefing = buildDeterministicBriefing(db, {
+              accountId: access.accountId,
+              sinceHours: 24,
+              nowMs: clock(),
+            });
+            payload = { persistedRunId: null, batchSeq: null, ...briefing };
+          }
         }
-        const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
-        if (latest) {
-          const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
-          return {
-            ok: true,
-            persistedRunId: latest.runId,
-            reportDate: latest.reportDate,
-            batchSeq: latest.batchSeq,
-            ...persisted,
-          };
-        }
-        const briefing = buildDeterministicBriefing(db, {
-          accountId: access.accountId,
-          sinceHours: 24,
-          nowMs: clock(),
+        const policy = policyOf();
+        const actScan = scanToolItemsEgress({
+          policy,
+          items: payload.actions ?? [],
+          extractText: (a) => [a?.title, a?.subject, a?.summary, a?.risk].filter(Boolean).join('\n'),
+          sanitizeItem: (a) => ({
+            ...a,
+            title: stripBidiControls(a?.title ?? ''),
+            ...(a?.summary !== undefined ? { summary: stripBidiControls(a.summary ?? '') } : {}),
+            ...(a?.risk !== undefined ? { risk: stripBidiControls(a.risk ?? '') } : {}),
+          }),
+          redactItem: (a) => ({
+            ...a,
+            title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+            ...(a?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+            ...(a?.risk !== undefined ? { risk: '' } : {}),
+          }),
         });
-        return { ok: true, persistedRunId: null, batchSeq: null, ...briefing };
+        if (!actScan.allowed) return safetyUnavailableEnvelope();
+        const riskScan = scanToolItemsEgress({
+          policy,
+          items: payload.promotedP2Risks ?? [],
+          extractText: (r) => [r?.title, r?.subject, r?.summary, r?.risk].filter(Boolean).join('\n'),
+          sanitizeItem: (r) => ({ ...r, ...(r?.title !== undefined ? { title: stripBidiControls(r.title ?? '') } : {}), ...(r?.subject !== undefined ? { subject: stripBidiControls(r.subject ?? '') } : {}) }),
+          redactItem: (r) => ({ ...r, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, subject: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+        });
+        if (!riskScan.allowed) return safetyUnavailableEnvelope();
+        const sanitizeGroup = (arr) => scanToolItemsEgress({
+          policy,
+          items: arr ?? [],
+          extractText: (m) => [m?.subject, m?.summary, m?.risk].filter(Boolean).join('\n'),
+          sanitizeItem: (m) => ({
+            ...m,
+            subject: stripBidiControls(m?.subject ?? ''),
+            summary: stripBidiControls(m?.summary ?? ''),
+            risk: stripBidiControls(m?.risk ?? ''),
+          }),
+          redactItem: (m) => ({
+            ...m,
+            subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+            summary: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+            risk: '',
+          }),
+        });
+        const g0 = sanitizeGroup(payload.groups?.P0);
+        const g1 = sanitizeGroup(payload.groups?.P1);
+        const g2 = sanitizeGroup(payload.groups?.P2);
+        if (!g0.allowed || !g1.allowed || !g2.allowed) return safetyUnavailableEnvelope();
+        const commitScan = scanToolItemsEgress({
+          policy,
+          items: payload.outstandingCommitments ?? [],
+          extractText: (c) => String(c?.title ?? ''),
+          sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+          redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+        });
+        if (!commitScan.allowed) return safetyUnavailableEnvelope();
+        return {
+          ok: true,
+          ...payload,
+          headline: stripBidiControls(payload.headline ?? ''),
+          actions: actScan.items,
+          promotedP2Risks: riskScan.items,
+          groups: { P0: g0.items, P1: g1.items, P2: g2.items },
+          outstandingCommitments: commitScan.items,
+        };
       },
     },
     {
@@ -776,14 +949,22 @@ export function buildMailTools({
         },
       },
       async execute(args) {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const items = listTodos(db, {
           accountId: access.accountId,
           status: args?.status ?? 'open',
           limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
         });
-        return { ok: true, items };
+        const scan = scanToolItemsEgress({
+          policy: policyOf(),
+          items,
+          extractText: (t) => [t?.title, t?.waitingOn].filter(Boolean).join('\n'),
+          sanitizeItem: (t) => ({ ...t, title: stripBidiControls(t?.title ?? ''), waitingOn: stripBidiControls(t?.waitingOn ?? '') }),
+          redactItem: (t) => ({ ...t, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, waitingOn: '' }),
+        });
+        if (!scan.allowed) return safetyUnavailableEnvelope();
+        return { ok: true, items: scan.items };
       },
     },
     {
@@ -826,13 +1007,26 @@ export function buildMailTools({
         },
       },
       async execute(args) {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const cards = listKnowledgeCards(db, {
           accountId: access.accountId,
           status: 'confirmed',
           limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
         });
+        const cardScan = scanToolItemsEgress({
+          policy: policyOf(),
+          items: cards,
+          extractText: (c) => [c?.title, c?.content, c?.summary].filter(Boolean).join('\n'),
+          sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+          redactItem: (c) => ({
+            ...c,
+            title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+            ...(c?.content !== undefined ? { content: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+            ...(c?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          }),
+        });
+        if (!cardScan.allowed) return safetyUnavailableEnvelope();
         const rules = listPriorityRules(db, access.accountId).map((r) => ({
           id: r.id,
           label: r.label,
@@ -840,7 +1034,7 @@ export function buildMailTools({
           targetPriority: r.targetPriority,
           enabled: r.enabled,
         }));
-        const result = { ok: true, cards, rules };
+        const result = { ok: true, cards: cardScan.items, rules };
         if (args?.includeTemplates === true) {
           const allTpl = listAllTemplates(db, access.accountId);
           result.templates = [...allTpl.builtin, ...allTpl.custom];

@@ -243,17 +243,29 @@ test('F1 Client: EventSource /api/forge-iam/events wipes state, aborts in-flight
   assert.equal(mailStore.getSnapshot().iamDenied, true);
   assert.equal(mailStore.getSnapshot().quickOverlayOpen, false);
 
-  // Bounded reconnect stops after 4 consecutive failures.
-  for (let i = 0; i < 5; i += 1) {
+  // EGM-B06: IAM SSE continues reconnecting with capped 60s backoff instead of permanently dying after 4 errors.
+  const retryDelays = [];
+  for (let i = 0; i < 6; i += 1) {
     const src = openedSources[openedSources.length - 1];
     src.onerror?.();
     const pending = timers.find((t) => !t.cleared);
-    if (pending) {
-      pending.cleared = true;
-      pending.fn();
-    }
+    assert.ok(pending, `retry timer must be scheduled on failure ${i + 1}`);
+    retryDelays.push(pending.ms);
+    pending.cleared = true;
+    pending.fn();
   }
-  assert.equal(openedSources.length, 5, '1 initial stream + 4 bounded retries');
+  assert.equal(openedSources.length, 7, '1 initial stream + continuous capped retries');
+  assert.ok(retryDelays[4] >= 60_000 && retryDelays[4] <= 61_000, `5th retry delay should cap around 60s, got ${retryDelays[4]}`);
+  assert.ok(retryDelays[5] >= 60_000 && retryDelays[5] <= 61_000, `6th retry delay should remain capped around 60s, got ${retryDelays[5]}`);
+
+  // After outage recovery, IAM sign-out still clears the screen immediately.
+  const recoveredSrc = openedSources[openedSources.length - 1];
+  recoveredSrc.onmessage({ data: JSON.stringify({ state: 'ready', signedIn: true, principal: 'iss:emp-1' }) });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(mailStore.getSnapshot().iamDenied, false);
+  recoveredSrc.onmessage({ data: JSON.stringify({ state: 'signed-out', signedIn: false }) });
+  assert.equal(mailStore.getSnapshot().iamDenied, true);
+
   teardownFn?.();
   assert.equal(openedSources[openedSources.length - 1].closed, true);
 });

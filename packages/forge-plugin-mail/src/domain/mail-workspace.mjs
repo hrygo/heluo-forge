@@ -253,6 +253,7 @@ export function createMailWorkspaceController({
   resolveDocumentsDir = () => undefined,
   homeDir = homedir(),
   platform = process.platform,
+  protectedDirs = [],
   fsOps = { mkdir, realpath, stat },
   openDirectory = (dir) => defaultOpenDirectory(dir, platform),
   clock = () => Date.now(),
@@ -450,6 +451,74 @@ export function createMailWorkspaceController({
     });
   }
 
+  const cleanDirs = (Array.isArray(protectedDirs) ? protectedDirs : [])
+    .filter((d) => typeof d === 'string' && d.trim() !== '');
+
+  function pathsOverlap(a, b) {
+    const paths = pathModuleFor(platform);
+    const normA = paths.normalize(a).replace(/[/\\]+$/u, '') || paths.parse(a).root;
+    const normB = paths.normalize(b).replace(/[/\\]+$/u, '') || paths.parse(b).root;
+    const cmpA = platform === 'win32' ? normA.toLowerCase() : normA;
+    const cmpB = platform === 'win32' ? normB.toLowerCase() : normB;
+    const sep = platform === 'win32' ? '\\' : '/';
+    if (cmpA === cmpB) return true;
+    return cmpA.startsWith(cmpB.endsWith(sep) ? cmpB : cmpB + sep)
+      || cmpB.startsWith(cmpA.endsWith(sep) ? cmpA : cmpA + sep);
+  }
+
+  async function isDisallowedDirectory(canonical) {
+    const paths = pathModuleFor(platform);
+    const parsed = paths.parse(canonical);
+    const normCanonical = paths.normalize(canonical).replace(/[/\\]+$/u, '') || parsed.root;
+    const cmpCanonical = platform === 'win32' ? normCanonical.toLowerCase() : normCanonical;
+    const cmpRoot = platform === 'win32' ? parsed.root.replace(/[/\\]+$/u, '').toLowerCase() : parsed.root;
+    if (!normCanonical || cmpCanonical === cmpRoot) return true;
+
+    let resolvedHome = homeDir ? paths.normalize(homeDir).replace(/[/\\]+$/u, '') : '';
+    if (resolvedHome) {
+      try {
+        resolvedHome = paths.normalize(await fsOps.realpath(homeDir)).replace(/[/\\]+$/u, '');
+      } catch {
+        // Non-existent homeDir falls back to literal normalized path.
+      }
+    }
+    const normHome = resolvedHome;
+    const cmpHome = platform === 'win32' ? normHome.toLowerCase() : normHome;
+    if (cmpHome && cmpCanonical === cmpHome) return true;
+
+    // Never allow mail workspace to point into credential dirs or system roots.
+    const blockedPrefixes = platform === 'win32'
+      ? ['c:\\windows', 'c:\\program files', 'c:\\program files (x86)']
+      : ['/etc', '/System', '/usr', '/bin', '/sbin', '/var', '/private/etc'];
+    if (normHome) {
+      blockedPrefixes.push(
+        paths.join(normHome, '.ssh'),
+        paths.join(normHome, '.gnupg'),
+        paths.join(normHome, '.aws'),
+      );
+    }
+    for (const prefix of blockedPrefixes) {
+      const cmpPrefix = platform === 'win32' ? prefix.toLowerCase() : prefix;
+      const sep = platform === 'win32' ? '\\' : '/';
+      if (cmpCanonical === cmpPrefix || cmpCanonical.startsWith(cmpPrefix + sep)) {
+        return true;
+      }
+    }
+
+    // Reject overlap with any protected runtime/mail directory (profileDir, SQLite dir, attachments, DSH_HOME).
+    for (const rawDir of cleanDirs) {
+      let resolvedDir = paths.normalize(rawDir);
+      try {
+        resolvedDir = await fsOps.realpath(rawDir);
+      } catch {
+        // Non-existent dir falls back to normalized literal comparison.
+      }
+      if (pathsOverlap(canonical, resolvedDir)) return true;
+    }
+    if (/(?:^|[/\\])mail-attachments(?:$|[/\\])/iu.test(normCanonical)) return true;
+    return false;
+  }
+
   function updateWorkspaceDirectory({ accountId, directory }) {
     return runSerialized(accountId, async () => {
       const defaultDir = defaultDirectory();
@@ -471,6 +540,9 @@ export function createMailWorkspaceController({
       } catch (err) {
         if (err instanceof MailError) throw err;
         throw new MailError('INVALID_INPUT', { details: { field: 'directory' } });
+      }
+      if (await isDisallowedDirectory(canonical)) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'directory', reason: 'disallowed-directory' } });
       }
       const status = await readStatusInner({ accountId, autoCreate: false });
       if (status.status !== 'ready' || !status.workspaceId || !status.environmentId) {

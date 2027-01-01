@@ -1230,12 +1230,13 @@ export function Settings({ store }: SettingsProps) {
                       ) : hasQuota ? (
                         <span className="fmail-settings-hint">
                           已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
-                          {protectedSuffix}。超出配额会自动清理最久未访问的文件，活跃草稿引用与孤立备份目录会保留不受影响。
+                          {protectedSuffix}。超出配额会自动清理最久未访问的文件，草稿引用及云端已删邮件的本地保留附件不受影响。
                         </span>
                       ) : (
                         <span className="fmail-settings-hint">
-                          已缓存 {cacheStats?.readyCount ?? 0} 个附件，共占用 {formatStorageBytes(usedBytes)}（不限配额）
-                          {protectedSuffix}。可在需要释放空间时手动清理，活跃草稿引用与孤立备份目录会保留不受影响。
+                          {cacheStats?.diskLow
+                            ? `本机剩余磁盘空间不足 2 GB，已自动暂停后台静默缓存；手动点击附件仍可按需下载。已缓存 ${cacheStats?.readyCount ?? 0} 个附件，共占用 ${formatStorageBytes(usedBytes)}${protectedSuffix}。`
+                            : `已缓存 ${cacheStats?.readyCount ?? 0} 个附件，共占用 ${formatStorageBytes(usedBytes)}（不限配额）${protectedSuffix}。可在需要释放空间时手动清理，草稿引用及云端已删邮件的本地保留附件不受影响。`}
                         </span>
                       )}
                     </div>
@@ -1313,13 +1314,15 @@ export function Settings({ store }: SettingsProps) {
                   ) : (
                     <div
                       className="fmail-cache-meter"
-                      data-tone="ok"
+                      data-tone={cacheStats?.diskLow ? 'danger' : 'ok'}
                       data-unlimited="true"
                       data-testid="fmail-settings-cache-meter"
-                      aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)}（不限配额）`}
+                      aria-label={cacheStats?.diskLow ? `磁盘空间不足，已暂停后台静默缓存（已占用 ${formatStorageBytes(usedBytes)}）` : `本地附件占用 ${formatStorageBytes(usedBytes)}（不限配额）`}
                     >
                       <span className="fmail-cache-label">
-                        {formatStorageBytes(usedBytes)} · 不限配额
+                        {cacheStats?.diskLow
+                          ? `${formatStorageBytes(usedBytes)} · 磁盘空间不足，已暂停后台缓存`
+                          : `${formatStorageBytes(usedBytes)} · 不限配额`}
                       </span>
                     </div>
                   )}
@@ -1398,7 +1401,7 @@ export function Settings({ store }: SettingsProps) {
                   <button
                     type="button"
                     className="fmail-btn fmail-btn-compact"
-                    disabled={workspaceBusy || (mailWorkspace?.status !== 'ready' && !(connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')))}
+                    disabled={workspaceBusy || !connected || (mailWorkspace?.status !== 'ready' && (!mailWorkspace || mailWorkspace.status !== 'uninitialized'))}
                     data-testid="fmail-ws-change-dir-btn"
                     onClick={() => void handleChangeWorkspaceDir()}
                   >

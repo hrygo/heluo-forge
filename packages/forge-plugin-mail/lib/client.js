@@ -4899,7 +4899,7 @@ var COMPOSE_SHORTCUTS = [
   { keys: "Esc", desc: "\u5173\u95ED\u6D6E\u5C42\u6216\u6536\u8D77\u5199\u4FE1\u7A97\u53E3" }
 ];
 var MAX_COMPOSE_ATTACHMENTS = 20;
-var MAX_COMPOSE_ATTACHMENT_BYTES = 26 * 1024 * 1024;
+var MAX_COMPOSE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 var TEMPLATE_CATEGORY_LABELS = {
   all: "\u5168\u90E8",
   office: "\u65E5\u5E38",
@@ -7253,7 +7253,7 @@ function Compose({
     }
     const extraBytes = validFiles.reduce((s, f) => s + (f.size || 0), 0);
     if (totalAttachmentBytes + extraBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-      setStatus("\u9644\u4EF6\u603B\u5927\u5C0F\u8D85\u8FC7 26 MB \u4E0A\u9650\uFF0C\u8BF7\u7CBE\u7B80\u540E\u518D\u6DFB\u52A0", "error");
+      setStatus("\u666E\u901A\u9644\u4EF6\u603B\u5927\u5C0F\u8D85\u8FC7 25 MB \u4E0A\u9650\uFF1B\u66F4\u5927\u6587\u4EF6\u8BF7\u524D\u5F80\u4F01\u4E1A\u90AE\u7BB1\u4F7F\u7528\u300C\u8D85\u5927\u9644\u4EF6\u300D\u529F\u80FD", "error");
       return;
     }
     const persisted = await ensurePersistedDraft();
@@ -7808,7 +7808,7 @@ ${snippetText}` : snippetText;
             /* @__PURE__ */ jsxs("span", { children: [
               "\u5355\u5C01\u90AE\u4EF6\u6700\u591A ",
               MAX_COMPOSE_ATTACHMENTS,
-              " \u4E2A\u9644\u4EF6\uFF0C\u603B\u8BA1\u4E0D\u8D85\u8FC7 26 MB"
+              " \u4E2A\u666E\u901A\u9644\u4EF6\uFF0C\u603B\u8BA1\u4E0D\u8D85\u8FC7 25 MB"
             ] })
           ] }) : null,
           /* @__PURE__ */ jsx(
@@ -8247,8 +8247,8 @@ ${snippetText}` : snippetText;
               attachments.length,
               " \u4E2A\u9644\u4EF6 \xB7 \u5171 ",
               formatAttachmentSize(totalAttachmentBytes),
-              " / 26 MB"
-            ] }) : /* @__PURE__ */ jsx("span", { children: "\u652F\u6301\u70B9\u51FB\u300C\u6DFB\u52A0\u9644\u4EF6\u300D\u6216\u62D6\u62FD\u6587\u4EF6\u5230\u6B64\u5904\uFF08\u603B\u8BA1\u4E0A\u9650 26 MB\uFF09" }) })
+              " / 25 MB"
+            ] }) : /* @__PURE__ */ jsx("span", { children: "\u652F\u6301\u70B9\u51FB\u300C\u6DFB\u52A0\u9644\u4EF6\u300D\u6216\u62D6\u62FD\u6587\u4EF6\u5230\u6B64\u5904\uFF08\u666E\u901A\u9644\u4EF6\u603B\u8BA1\u4E0A\u9650 25 MB\uFF09" }) })
           ] }) : null,
           /* @__PURE__ */ jsxs("div", { className: "fmail-compose-foot", children: [
             /* @__PURE__ */ jsxs("div", { className: "fmail-compose-status-group", children: [
@@ -20549,6 +20549,7 @@ function App({
           setSelectedBatchIds((prev) => prev.filter((id) => id !== message.id));
         }
         setDetail((prev) => prev && prev.id === message.id ? { ...prev, triageState: effectiveState } : prev);
+        store.notifyResourceInvalidated?.({ kind: "message", messageId: message.id });
         setMessages((prev) => {
           if (!shouldRemoveFromCurrentList) {
             return prev.map((m) => m.id === message.id ? { ...m, triageState: effectiveState } : m);
@@ -20596,6 +20597,7 @@ function App({
       });
       if (res.ok) {
         setDetail((prev) => prev && prev.id === message.id ? { ...prev, triageState: res.data.triageState } : prev);
+        store.notifyResourceInvalidated?.({ kind: "message", messageId: message.id });
         setMessages((prev) => prev.map((m) => m.id === message.id ? { ...m, triageState: res.data.triageState } : m));
         setUndoState(null);
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -21448,6 +21450,7 @@ function App({
       if (res.ok) {
         const shouldRemoveSnoozed = Boolean(triageFilterRef.current && triageFilterRef.current !== "snoozed");
         setDetail((prev) => prev && prev.id === msg.id ? { ...prev, triageState: "snoozed", snoozeUntil: snoozeUntilIso } : prev);
+        store.notifyResourceInvalidated?.({ kind: "message", messageId: msg.id });
         setMessages((prev) => {
           if (!shouldRemoveSnoozed) {
             return prev.map((m) => m.id === msg.id ? { ...m, triageState: "snoozed" } : m);
@@ -23379,7 +23382,6 @@ function formatFailedCode(errorCode) {
 function MailActionCardBody({
   proposal,
   decision,
-  summary,
   fallback,
   Folded,
   act,
@@ -23452,8 +23454,8 @@ function MailActionCardBody({
           /* @__PURE__ */ jsxs("div", { className: "fmail-action-card-title-group", children: [
             /* @__PURE__ */ jsx("span", { className: "fmail-action-card-icon", "aria-hidden": "true", children: isSettledCreated ? /* @__PURE__ */ jsx(IconCheckCircle, { size: 15 }) : /* @__PURE__ */ jsx(IconListPlus, { size: 15 }) }),
             /* @__PURE__ */ jsxs("div", { className: "fmail-action-card-summary", children: [
-              summary ?? /* @__PURE__ */ jsx("strong", { className: "fmail-chat-card-title", children: proposal.title }),
-              !summary && proposal.brief ? Folded ? /* @__PURE__ */ jsx(Folded, { text: proposal.brief }) : /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-meta", children: proposal.brief }) : null
+              /* @__PURE__ */ jsx("strong", { className: "fmail-chat-card-title", "data-testid": "fmail-action-card-persisted-title", children: details.title }),
+              proposal.brief ? Folded ? /* @__PURE__ */ jsx(Folded, { text: proposal.brief }) : /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-meta", children: proposal.brief }) : null
             ] })
           ] }),
           /* @__PURE__ */ jsx("span", { className: "fmail-auth-pill", "data-tone": pillTone, children: pillText })
@@ -23507,7 +23509,7 @@ function MailActionCardBody({
           /* @__PURE__ */ jsxs("div", { className: "fmail-action-card-footer", children: [
             /* @__PURE__ */ jsxs("p", { className: "fmail-action-card-guard", children: [
               /* @__PURE__ */ jsx(IconShieldCheck, { size: 12 }),
-              /* @__PURE__ */ jsx("span", { children: "\u5DF2\u901A\u8FC7\u4F01\u4E1A\u8EAB\u4EFD\u4E0E\u6B63\u5E38\u90AE\u4EF6\u6821\u9A8C \xB7 \u4EC5\u5199\u672C\u5730\u5F85\u529E\uFF0C\u4E0D\u89E6\u53D1\u53D1\u4FE1" })
+              /* @__PURE__ */ jsx("span", { children: "\u70B9\u51FB\u786E\u8BA4\u540E\u5C06\u6821\u9A8C\u4F01\u4E1A\u8EAB\u4EFD\u4E0E\u5173\u8054\u90AE\u4EF6 \xB7 \u4EC5\u5199\u672C\u5730\u5F85\u529E\uFF0C\u4E0D\u89E6\u53D1\u53D1\u4FE1" })
             ] }),
             /* @__PURE__ */ jsxs("div", { className: "fmail-action-card-actions", children: [
               /* @__PURE__ */ jsx(
@@ -25550,9 +25552,9 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
             sourceMessageId: detail.id,
             sourceFolderId: detail.folderId
           });
-        } else if (sendRes.data.state === "sent" || sendRes.data.state === "sent_unknown") {
+        } else {
           store.setChatSendCard?.({
-            phase: sendRes.data.state === "sent" ? "sent" : "sent_unknown",
+            phase: sendRes.data.state === "sent" ? "sent" : sendRes.data.state === "sent_unknown" ? "sent_unknown" : "sending",
             draftId: saved.draftId,
             sourceMessageId: detail.id,
             sourceFolderId: detail.folderId,
@@ -25777,9 +25779,9 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
             sourceMessageId: detail?.id ?? null,
             sourceFolderId: detail?.folderId ?? null
           });
-        } else if (res.data.state === "sent" || res.data.state === "sent_unknown") {
+        } else {
           store.setChatSendCard?.({
-            phase: res.data.state === "sent" ? "sent" : "sent_unknown",
+            phase: res.data.state === "sent" ? "sent" : res.data.state === "sent_unknown" ? "sent_unknown" : "sending",
             draftId: snapshotConf.draftId,
             sourceMessageId: detail?.id ?? null,
             sourceFolderId: detail?.folderId ?? null,
@@ -26291,14 +26293,14 @@ function MailSendLifecycleCard({
     return () => window.clearInterval(timer);
   }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
   React37.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== "undo_countdown" || !card.sendJobId) return void 0;
-    if (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs) return void 0;
+    if (isReadOnlyOverride || !card || card.phase !== "undo_countdown" && card.phase !== "sending" || !card.sendJobId) return void 0;
+    if (card.phase === "undo_countdown" && (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs)) return void 0;
     if (settledJobIdRef.current === card.sendJobId) return void 0;
     settledJobIdRef.current = card.sendJobId;
     const jobId = card.sendJobId;
     let cancelled = false;
     let timer = null;
-    const MAX_ATTEMPTS = 15;
+    const MAX_ATTEMPTS = 20;
     const poll = async (attempt) => {
       if (cancelled || !mountedRef.current) return;
       const res = await store.apiFetch(`/send-jobs/${encodeURIComponent(jobId)}`);
@@ -26536,9 +26538,10 @@ function MailSendLifecycleCard({
         });
         return;
       }
+      const nextPhase = sendRes.data.state === "sent" ? "sent" : sendRes.data.state === "sent_unknown" ? "sent_unknown" : "sending";
       updateCard({
         ...card,
-        phase: sendRes.data.state === "sent_unknown" ? "sent_unknown" : "sent",
+        phase: nextPhase,
         draftId: saved.draftId,
         sendJobId: sendRes.data.sendJobId,
         updatedAt: Date.now()
@@ -26603,9 +26606,10 @@ function MailSendLifecycleCard({
           updatedAt: Date.now()
         });
       } else {
+        const nextPhase = res.data.state === "sent" ? "sent" : res.data.state === "sent_unknown" ? "sent_unknown" : "sending";
         updateCard({
           ...card,
-          phase: res.data.state === "sent_unknown" ? "sent_unknown" : "sent",
+          phase: nextPhase,
           sendJobId: res.data.sendJobId,
           confirmationId: null,
           challenges: void 0,
@@ -26759,7 +26763,7 @@ function MailSendLifecycleCard({
   const totalUndoMs = Math.max(1e3, Number(card.undoWindowMs ?? 4500) || 4500);
   const remainingMs = Number.isFinite(cancelBeforeMs) ? Math.max(0, cancelBeforeMs - now) : totalUndoMs;
   const pct = Math.max(0, Math.min(100, remainingMs / totalUndoMs * 100));
-  const cardTone = card.phase === "blocked" || card.phase === "sent_unknown" || card.phase === "undo_countdown" ? "warn" : card.phase === "sent" ? "ok" : "neutral";
+  const cardTone = card.phase === "blocked" || card.phase === "sent_unknown" || card.phase === "undo_countdown" || card.phase === "sending" ? "warn" : card.phase === "sent" ? "ok" : "neutral";
   return /* @__PURE__ */ jsxs(
     "div",
     {
@@ -26771,13 +26775,14 @@ function MailSendLifecycleCard({
         /* @__PURE__ */ jsxs("div", { className: "fmail-chat-card-head", children: [
           /* @__PURE__ */ jsxs("h4", { className: "fmail-chat-card-title fmail-wb-card-title-row", children: [
             card.phase === "draft" ? /* @__PURE__ */ jsx(IconCompose, { size: 14 }) : null,
-            card.phase === "undo_countdown" ? /* @__PURE__ */ jsx(IconClock, { size: 14 }) : null,
+            card.phase === "undo_countdown" || card.phase === "sending" ? /* @__PURE__ */ jsx(IconClock, { size: 14 }) : null,
             card.phase === "sent" ? /* @__PURE__ */ jsx(IconCheckCircle, { size: 14 }) : null,
             card.phase === "sent_unknown" ? /* @__PURE__ */ jsx(IconAlertTriangle, { size: 14 }) : null,
             card.phase === "blocked" ? /* @__PURE__ */ jsx(IconShieldCheck, { size: 14 }) : null,
             /* @__PURE__ */ jsxs("span", { children: [
               card.phase === "draft" ? "\u5F85\u53D1\u9001\u8349\u7A3F\uFF08\u672A\u53D1\u9001\uFF09" : null,
               card.phase === "undo_countdown" ? "\u6B63\u5728\u63D0\u4EA4\u53D1\u9001" : null,
+              card.phase === "sending" ? "\u6B63\u5728\u6295\u9012\u4E2D\u2026" : null,
               card.phase === "sent" ? "\u5DF2\u4EA4\u90AE\u4EF6\u670D\u52A1\u5668" : null,
               card.phase === "sent_unknown" ? "\u53D1\u9001\u7ED3\u679C\u5F85\u6838\u9A8C" : null,
               card.phase === "blocked" ? "\u53D1\u9001\u9700\u4EBA\u5DE5\u786E\u8BA4\u6216\u5DF2\u963B\u65AD" : null
@@ -26787,10 +26792,11 @@ function MailSendLifecycleCard({
             "span",
             {
               className: "fmail-auth-pill",
-              "data-tone": card.phase === "blocked" || card.phase === "sent_unknown" || card.phase === "undo_countdown" ? "warn" : void 0,
+              "data-tone": card.phase === "blocked" || card.phase === "sent_unknown" || card.phase === "undo_countdown" || card.phase === "sending" ? "warn" : void 0,
               children: [
                 card.phase === "draft" ? "\u4EBA\u5DE5\u786E\u8BA4\u540E\u53D1\u4FE1" : null,
                 card.phase === "undo_countdown" ? `\u5269\u4F59 ${(remainingMs / 1e3).toFixed(1)} \u79D2` : null,
+                card.phase === "sending" ? "\u7B49\u5F85\u670D\u52A1\u5668\u56DE\u6267" : null,
                 card.phase === "sent" ? recallState === "recalled" ? "\u5DF2\u64A4\u56DE" : recallState ? "\u64A4\u56DE\u672A\u786E\u8BA4" : "\u5DF2\u53D1\u9001\u56DE\u6267" : null,
                 card.phase === "sent_unknown" ? "\u5F85\u5BF9\u8D26" : null,
                 card.phase === "blocked" ? card.confirmationId ? "\u9700\u4E8C\u6B21\u786E\u8BA4" : "\u5DF2\u963B\u65AD" : null
@@ -26908,8 +26914,11 @@ function MailSendLifecycleCard({
           ] })
         ] }) : null,
         card.phase === "sent" || card.phase === "sent_unknown" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-          /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-meta", children: card.phase === "sent" ? `\u5DF2\u63D0\u4EA4\u81F3\u90AE\u4EF6\u670D\u52A1\u5668\uFF08${card.to.join("\u3001") || "\u6536\u4EF6\u4EBA"}${card.cc && card.cc.length > 0 ? ` \xB7 \u6284\u9001\uFF1A${card.cc.join("\u3001")}` : ""} \xB7 ${card.subject || "\uFF08\u65E0\u4E3B\u9898\uFF09"}${card.sentAt ? ` \xB7 ${card.sentAt}` : ""}\uFF09\u3002` : "\u670D\u52A1\u5668\u56DE\u6267\u8D85\u65F6\uFF0C\u6682\u65E0\u6CD5\u786E\u8BA4\u662F\u5426\u5DF2\u6295\u9012\u6210\u529F\uFF0C\u8BF7\u52FF\u76F2\u76EE\u91CD\u53D1\u3002" }),
-          /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-note", children: "\u64A4\u56DE\u7ED3\u679C\u53D6\u51B3\u4E8E\u5BF9\u65B9\u90AE\u4EF6\u670D\u52A1\u5668\u4E0E\u662F\u5426\u5DF2\u8BFB\uFF1B\u672A\u540C\u6B65\u65F6\u8BF7\u5148\u5728\u53D1\u4EF6\u7BB1\u540C\u6B65\u3002" }),
+          /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-meta", children: card.phase === "sent" ? `\u5DF2\u63D0\u4EA4\u81F3\u90AE\u4EF6\u670D\u52A1\u5668\uFF08${card.to.join("\u3001") || "\u6536\u4EF6\u4EBA"}${card.cc && card.cc.length > 0 ? ` \xB7 \u6284\u9001\uFF1A${card.cc.join("\u3001")}` : ""} \xB7 ${card.subject || "\uFF08\u65E0\u4E3B\u9898\uFF09"}${card.sentAt ? ` \xB7 ${(() => {
+            const ms = Date.parse(card.sentAt);
+            return Number.isFinite(ms) ? new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)) : card.sentAt;
+          })()}` : ""}\uFF09\u3002` : "\u670D\u52A1\u5668\u56DE\u6267\u8D85\u65F6\uFF0C\u6682\u65E0\u6CD5\u786E\u8BA4\u662F\u5426\u5DF2\u6295\u9012\u6210\u529F\uFF0C\u8BF7\u52FF\u76F2\u76EE\u91CD\u53D1\u3002" }),
+          card.phase === "sent" && snap.bootstrap?.capabilities?.supportsRecall ? /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-note", children: "\u64A4\u56DE\u7ED3\u679C\u53D6\u51B3\u4E8E\u5BF9\u65B9\u90AE\u4EF6\u670D\u52A1\u5668\u4E0E\u662F\u5426\u5DF2\u8BFB\uFF1B\u672A\u540C\u6B65\u65F6\u8BF7\u5148\u5728\u53D1\u4EF6\u7BB1\u540C\u6B65\u3002" }) : null,
           recallConfirmOpen ? /* @__PURE__ */ jsxs("div", { className: "fmail-send-inline-confirm", role: "alert", "data-testid": "fmail-send-recall-confirm", children: [
             /* @__PURE__ */ jsx("span", { children: "\u786E\u8BA4\u53D1\u8D77\u64A4\u56DE\uFF1F\u64A4\u56DE\u7ED3\u679C\u53D6\u51B3\u4E8E\u5BF9\u65B9\u90AE\u4EF6\u670D\u52A1\u5668\u4E0E\u662F\u5426\u5DF2\u8BFB\u3002" }),
             /* @__PURE__ */ jsxs("div", { className: "fmail-chat-card-actions", children: [
@@ -26988,7 +26997,7 @@ function MailSendLifecycleCard({
                   setEditing(true);
                   updateCard({ ...card, phase: "draft", confirmationId: null, challenges: void 0, updatedAt: Date.now() });
                 },
-                children: "\u539F\u5730\u6838\u5BF9\u6536\u4EF6\u4EBA"
+                children: card.errorCode === "DLP_BLOCKED" || card.errorCode === "DLP_CONFIRM_REQUIRED" ? "\u4FEE\u6539\u8349\u7A3F" : "\u6838\u5BF9\u6536\u4EF6\u4EBA"
               }
             ),
             card.confirmationId ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
@@ -27676,10 +27685,12 @@ function projectMessageResource(uri, raw, localReadOnly) {
   const r = raw;
   if (typeof r.id !== "string" || !r.id) return null;
   const spamState = normSpamState(r.spamState);
+  if (spamState !== "clean") return null;
   const bodyText = sanitizePlainBody(r, spamState);
-  const snippet = spamState !== "clean" ? "" : typeof r.snippet === "string" ? r.snippet : bodyText.replace(/\s+/gu, " ").trim().slice(0, 200);
+  const snippet = typeof r.snippet === "string" ? r.snippet : bodyText.replace(/\s+/gu, " ").trim().slice(0, 200);
   const attachments = Array.isArray(r.attachments) ? r.attachments : [];
-  const hasAttachment = Boolean(r.hasAttachment) || attachments.length > 0;
+  const attachmentCount = typeof r.attachmentCount === "number" && Number.isFinite(r.attachmentCount) ? Math.max(0, Math.trunc(r.attachmentCount)) : attachments.length;
+  const hasAttachment = Boolean(r.hasAttachment) || attachmentCount > 0;
   return {
     kind: "message",
     uri,
@@ -27699,7 +27710,7 @@ function projectMessageResource(uri, raw, localReadOnly) {
     bodyHydrated: r.bodyHydrated === true,
     bodyUnavailableReason: typeof r.bodyUnavailableReason === "string" ? r.bodyUnavailableReason : null,
     hasAttachment,
-    attachmentCount: attachments.length,
+    attachmentCount,
     priority: normPriority(r.priority),
     prioritySource: typeof r.prioritySource === "string" ? r.prioritySource : "system_default",
     triageState: typeof r.triageState === "string" ? r.triageState : "open",
@@ -27719,12 +27730,13 @@ function projectThreadResource(uri, messageId, raw) {
     const item = entry;
     if (typeof item.id !== "string" || !item.id) continue;
     const spamState = normSpamState(item.spamState);
+    if (spamState !== "clean") continue;
     messages.push({
       id: item.id,
       folderId: typeof item.folderId === "string" ? item.folderId : "",
       from: normAddress(item.from),
       subject: typeof item.subject === "string" ? item.subject : "",
-      snippet: spamState !== "clean" ? "" : typeof item.snippet === "string" ? item.snippet : "",
+      snippet: typeof item.snippet === "string" ? item.snippet : "",
       receivedAt: typeof item.receivedAt === "string" ? item.receivedAt : "",
       isRead: item.isRead === true,
       spamState,
@@ -27798,6 +27810,12 @@ function errorCodeMessage(code) {
       return "\u5F53\u524D\u8D26\u53F7\u5C1A\u672A\u7ED1\u5B9A\u90AE\u7BB1\u3002";
     case "INVALID_RESOURCE_URI":
       return "\u65E0\u6548\u7684\u90AE\u4EF6\u8D44\u6E90\u5730\u5740\u3002";
+    case "DLP_BLOCKED":
+      return "\u90AE\u4EF6\u5185\u5BB9\u547D\u4E2D\u5185\u5BB9\u5B89\u5168\u963B\u65AD\u89C4\u5219\uFF0C\u5DF2\u62D2\u7EDD\u8F93\u51FA\u3002";
+    case "DLP_CONFIRM_REQUIRED":
+      return "\u90AE\u4EF6\u5185\u5BB9\u547D\u4E2D\u5B89\u5168\u786E\u8BA4\u89C4\u5219\uFF0C\u8BF7\u524D\u5F80\u5C0F\u539F\u90AE\u4EF6\u5DE5\u4F5C\u53F0\u67E5\u770B\u3002";
+    case "SAFETY_UNAVAILABLE":
+      return "\u5185\u5BB9\u5B89\u5168\u7B56\u7565\u6682\u4E0D\u53EF\u7528\uFF0C\u5DF2\u62D2\u7EDD\u8F93\u51FA\u90AE\u4EF6\u8D44\u6E90\u3002";
     case "TRANSPORT_UNAVAILABLE":
       return "\u90AE\u4EF6\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
     default:
@@ -27827,7 +27845,7 @@ function createMailResourceProvider(options) {
       return { frame: { ok: true, value: projectSummaryResource(uri, snap) }, terminal: false };
     }
     const encodedId = encodeURIComponent(parsed.messageId);
-    const endpoint = parsed.kind === "message" ? `/messages/${encodedId}` : parsed.kind === "thread" ? `/messages/${encodedId}/thread` : `/messages/${encodedId}/attachments`;
+    const endpoint = parsed.kind === "message" ? `/resources/messages/${encodedId}` : parsed.kind === "thread" ? `/resources/messages/${encodedId}/thread` : `/resources/messages/${encodedId}/attachments`;
     const access = resolveMailAccess(snap);
     let res;
     try {
@@ -27929,7 +27947,17 @@ function createMailResourceProvider(options) {
           scheduleWake(false);
         }
       });
-      const unsubInvalidations = typeof subscribeInvalidations === "function" ? subscribeInvalidations(() => scheduleWake(false)) : () => {
+      const unsubInvalidations = typeof subscribeInvalidations === "function" ? subscribeInvalidations((scope) => {
+        if (scope) {
+          if (scope.kind && scope.kind !== parsed.kind) {
+            if (!(scope.kind === "message" && parsed.kind === "thread")) return;
+          }
+          if (scope.messageId && parsed.kind !== "summary" && scope.messageId !== parsed.messageId) {
+            return;
+          }
+        }
+        scheduleWake(false);
+      }) : () => {
       };
       signal?.addEventListener?.("abort", onAbort, { once: true });
       const waitNext = () => new Promise((resolve) => {
@@ -30465,16 +30493,8 @@ function Settings({ store }) {
                 " / ",
                 formatStorageBytes(quotaBytes),
                 protectedSuffix,
-                "\u3002\u8D85\u51FA\u914D\u989D\u4F1A\u81EA\u52A8\u6E05\u7406\u6700\u4E45\u672A\u8BBF\u95EE\u7684\u6587\u4EF6\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0E\u5B64\u7ACB\u5907\u4EFD\u76EE\u5F55\u4F1A\u4FDD\u7559\u4E0D\u53D7\u5F71\u54CD\u3002"
-              ] }) : /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
-                "\u5DF2\u7F13\u5B58 ",
-                cacheStats?.readyCount ?? 0,
-                " \u4E2A\u9644\u4EF6\uFF0C\u5171\u5360\u7528 ",
-                formatStorageBytes(usedBytes),
-                "\uFF08\u4E0D\u9650\u914D\u989D\uFF09",
-                protectedSuffix,
-                "\u3002\u53EF\u5728\u9700\u8981\u91CA\u653E\u7A7A\u95F4\u65F6\u624B\u52A8\u6E05\u7406\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0E\u5B64\u7ACB\u5907\u4EFD\u76EE\u5F55\u4F1A\u4FDD\u7559\u4E0D\u53D7\u5F71\u54CD\u3002"
-              ] })
+                "\u3002\u8D85\u51FA\u914D\u989D\u4F1A\u81EA\u52A8\u6E05\u7406\u6700\u4E45\u672A\u8BBF\u95EE\u7684\u6587\u4EF6\uFF0C\u8349\u7A3F\u5F15\u7528\u53CA\u4E91\u7AEF\u5DF2\u5220\u90AE\u4EF6\u7684\u672C\u5730\u4FDD\u7559\u9644\u4EF6\u4E0D\u53D7\u5F71\u54CD\u3002"
+              ] }) : /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: cacheStats?.diskLow ? `\u672C\u673A\u5269\u4F59\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3 2 GB\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C\u540E\u53F0\u9759\u9ED8\u7F13\u5B58\uFF1B\u624B\u52A8\u70B9\u51FB\u9644\u4EF6\u4ECD\u53EF\u6309\u9700\u4E0B\u8F7D\u3002\u5DF2\u7F13\u5B58 ${cacheStats?.readyCount ?? 0} \u4E2A\u9644\u4EF6\uFF0C\u5171\u5360\u7528 ${formatStorageBytes(usedBytes)}${protectedSuffix}\u3002` : `\u5DF2\u7F13\u5B58 ${cacheStats?.readyCount ?? 0} \u4E2A\u9644\u4EF6\uFF0C\u5171\u5360\u7528 ${formatStorageBytes(usedBytes)}\uFF08\u4E0D\u9650\u914D\u989D\uFF09${protectedSuffix}\u3002\u53EF\u5728\u9700\u8981\u91CA\u653E\u7A7A\u95F4\u65F6\u624B\u52A8\u6E05\u7406\uFF0C\u8349\u7A3F\u5F15\u7528\u53CA\u4E91\u7AEF\u5DF2\u5220\u90AE\u4EF6\u7684\u672C\u5730\u4FDD\u7559\u9644\u4EF6\u4E0D\u53D7\u5F71\u54CD\u3002` })
             ] }),
             inlineConfirm.isArmed("clear_cache") ? /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
               /* @__PURE__ */ jsx(
@@ -30552,14 +30572,11 @@ function Settings({ store }) {
             "div",
             {
               className: "fmail-cache-meter",
-              "data-tone": "ok",
+              "data-tone": cacheStats?.diskLow ? "danger" : "ok",
               "data-unlimited": "true",
               "data-testid": "fmail-settings-cache-meter",
-              "aria-label": `\u672C\u5730\u9644\u4EF6\u5360\u7528 ${formatStorageBytes(usedBytes)}\uFF08\u4E0D\u9650\u914D\u989D\uFF09`,
-              children: /* @__PURE__ */ jsxs("span", { className: "fmail-cache-label", children: [
-                formatStorageBytes(usedBytes),
-                " \xB7 \u4E0D\u9650\u914D\u989D"
-              ] })
+              "aria-label": cacheStats?.diskLow ? `\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u6682\u505C\u540E\u53F0\u9759\u9ED8\u7F13\u5B58\uFF08\u5DF2\u5360\u7528 ${formatStorageBytes(usedBytes)}\uFF09` : `\u672C\u5730\u9644\u4EF6\u5360\u7528 ${formatStorageBytes(usedBytes)}\uFF08\u4E0D\u9650\u914D\u989D\uFF09`,
+              children: /* @__PURE__ */ jsx("span", { className: "fmail-cache-label", children: cacheStats?.diskLow ? `${formatStorageBytes(usedBytes)} \xB7 \u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u6682\u505C\u540E\u53F0\u7F13\u5B58` : `${formatStorageBytes(usedBytes)} \xB7 \u4E0D\u9650\u914D\u989D` })
             }
           )
         ] });
@@ -30634,7 +30651,7 @@ function Settings({ store }) {
                     {
                       type: "button",
                       className: "fmail-btn fmail-btn-compact",
-                      disabled: workspaceBusy || mailWorkspace?.status !== "ready" && !(connected && (!mailWorkspace || mailWorkspace.status === "uninitialized")),
+                      disabled: workspaceBusy || !connected || mailWorkspace?.status !== "ready" && (!mailWorkspace || mailWorkspace.status !== "uninitialized"),
                       "data-testid": "fmail-ws-change-dir-btn",
                       onClick: () => void handleChangeWorkspaceDir(),
                       children: "\u66F4\u6539\u76EE\u5F55"
@@ -36002,7 +36019,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       emit(nextPatch);
       if (nextAccess.canBrowseLocal) {
         hooks.onResourcesSync?.();
-        hooks.onResourcesChanged?.();
+        hooks.onResourcesChanged?.({ kind: "summary" });
       }
       return res.data;
     })();
@@ -36126,7 +36143,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           unreadCount: count
         }
       });
-      hooks.onResourcesChanged?.();
+      hooks.onResourcesChanged?.({ kind: "summary" });
     },
     setActiveDraftCount(count) {
       if (!snapshot.bootstrap) return;
@@ -36138,7 +36155,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           activeDraftCount: safeCount
         }
       });
-      hooks.onResourcesChanged?.();
+      hooks.onResourcesChanged?.({ kind: "summary" });
     },
     setSummaryCounts(counts) {
       const patch = {};
@@ -36157,7 +36174,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       }
       if (Object.keys(patch).length > 0) {
         emit(patch);
-        hooks.onResourcesChanged?.();
+        hooks.onResourcesChanged?.({ kind: "summary" });
       }
     },
     setQuickOverlayOpen(open) {
@@ -36431,6 +36448,9 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     notifySafeListsChanged() {
       emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
       hooks.onResourcesChanged?.();
+    },
+    notifyResourceInvalidated(scope) {
+      hooks.onResourcesChanged?.(scope);
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -37553,7 +37573,7 @@ ${payload}` : payload;
       disposeResources();
     },
     onResourcesSync: () => syncResourcesRegistration(),
-    onResourcesChanged: () => notifyResourcesChanged(),
+    onResourcesChanged: (scope) => notifyResourcesChanged(scope),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== "function") {
@@ -37602,7 +37622,7 @@ ${payload}` : payload;
       }
     })
   ];
-  const IAM_SSE_RETRY_DELAYS_MS = [2e3, 5e3, 15e3, 3e4];
+  const IAM_SSE_RETRY_DELAYS_MS = [2e3, 5e3, 15e3, 3e4, 6e4];
   let iamEventSource = null;
   let iamSseTimer = null;
   let iamSseFailures = 0;
@@ -37647,6 +37667,17 @@ ${payload}` : payload;
       } catch {
       }
     }
+  };
+  const ensureIamEventStream = (opts) => {
+    if (disposed) return;
+    if (opts?.resetBackoff) {
+      iamSseFailures = 0;
+      if (iamSseTimer !== null) {
+        clearTimeout(iamSseTimer);
+        iamSseTimer = null;
+      }
+    }
+    if (!iamEventSource) openIamEventStream();
   };
   const openIamEventStream = () => {
     if (disposed || typeof window === "undefined" || typeof window.EventSource !== "function") return;
@@ -37713,13 +37744,17 @@ ${payload}` : payload;
       }
       iamEventSource = null;
       if (disposed) return;
-      if (iamSseFailures >= IAM_SSE_RETRY_DELAYS_MS.length) return;
-      const delay = IAM_SSE_RETRY_DELAYS_MS[iamSseFailures];
+      const delayIdx = Math.min(iamSseFailures, IAM_SSE_RETRY_DELAYS_MS.length - 1);
+      const baseDelay = IAM_SSE_RETRY_DELAYS_MS[delayIdx];
       iamSseFailures += 1;
+      const jitter = Math.floor(Math.random() * Math.min(1e3, Math.round(baseDelay * 0.1)));
+      if (iamSseTimer !== null) clearTimeout(iamSseTimer);
       iamSseTimer = setTimeout(() => {
         iamSseTimer = null;
+        if (disposed) return;
+        if (typeof document !== "undefined" && document.hidden) return;
         openIamEventStream();
-      }, delay);
+      }, baseDelay + jitter);
     };
   };
   try {
@@ -37730,10 +37765,13 @@ ${payload}` : payload;
   let mounted = false;
   let disposed = false;
   let checking = false;
+  let configMissing = false;
+  let chatCardsMounted = false;
   let retryTimer = null;
   let retryAttempt = 0;
   let styleDisposer = null;
   const slotDisposers = [];
+  const chatCardSlotDisposers = [];
   function clearBgSync() {
     if (bgSyncTimer !== null) clearTimeout(bgSyncTimer);
     bgSyncTimer = null;
@@ -37860,10 +37898,10 @@ ${payload}` : payload;
       }
     }
   }
-  function notifyResourcesChanged() {
+  function notifyResourcesChanged(scope) {
     for (const listener of [...resourceInvalidationListeners]) {
       try {
-        listener();
+        listener(scope);
       } catch {
       }
     }
@@ -38584,6 +38622,56 @@ ${payload}` : payload;
       if (!optional) throw error;
     }
   }
+  function injectChatCardSlot(name, setup, optional = false) {
+    try {
+      const dispose = ctx.slots.inject(name, () => {
+        if (!styleDisposer) styleDisposer = injectMailStyles();
+        return setup();
+      });
+      if (typeof dispose === "function") chatCardSlotDisposers.push(dispose);
+    } catch (error) {
+      if (!optional) throw error;
+    }
+  }
+  function mountChatCardSlots() {
+    if (chatCardsMounted || disposed) return;
+    chatCardsMounted = true;
+    injectChatCardSlot("conversation.chat.turnTail", () => {
+      const dispose = ctx.slots.register({
+        name: "conversation.chat.turnTail",
+        id: MAIL_AUTH_TURN_KEY,
+        order: MAIL_AUTH_TURN_TAIL_ORDER,
+        inject: (sessionId) => ({ sessionId })
+      }, AuthTurnTailEntry);
+      turnTailReady = true;
+      syncChatTurnTailReady();
+      return () => {
+        turnTailReady = false;
+        syncChatTurnTailReady();
+        if (typeof dispose === "function") dispose();
+      };
+    }, true);
+    for (const toolName of MAIL_TOOL_NAMES) {
+      injectChatCardSlot("tool.call.toolview", () => ctx.slots.register({
+        name: "tool.call.toolview",
+        key: toolName,
+        inject: (sessionId) => ({ sessionId })
+      }, ToolViewEntry), true);
+    }
+  }
+  function disposeChatCardSlots() {
+    if (!chatCardsMounted && chatCardSlotDisposers.length === 0) return;
+    chatCardsMounted = false;
+    turnTailReady = false;
+    syncChatTurnTailReady();
+    const toDispose = chatCardSlotDisposers.splice(0).reverse();
+    for (const dispose of toDispose) {
+      try {
+        dispose();
+      } catch {
+      }
+    }
+  }
   function mountSlots() {
     if (mounted || disposed) return;
     mounted = true;
@@ -38677,28 +38765,7 @@ ${payload}` : payload;
       id: MAIN_PANEL_KEY,
       order: QUICK_OVERLAY_ORDER
     }, QuickOverlayEntry), true);
-    injectSlot("conversation.chat.turnTail", () => {
-      const dispose = ctx.slots.register({
-        name: "conversation.chat.turnTail",
-        id: MAIL_AUTH_TURN_KEY,
-        order: MAIL_AUTH_TURN_TAIL_ORDER,
-        inject: (sessionId) => ({ sessionId })
-      }, AuthTurnTailEntry);
-      turnTailReady = true;
-      syncChatTurnTailReady();
-      return () => {
-        turnTailReady = false;
-        syncChatTurnTailReady();
-        if (typeof dispose === "function") dispose();
-      };
-    }, true);
-    for (const toolName of MAIL_TOOL_NAMES) {
-      injectSlot("tool.call.toolview", () => ctx.slots.register({
-        name: "tool.call.toolview",
-        key: toolName,
-        inject: (sessionId) => ({ sessionId })
-      }, ToolViewEntry), true);
-    }
+    mountChatCardSlots();
     mountRightPaneTab();
     syncInputTriggerRegistration();
     syncCommandUiRegistration();
@@ -38761,12 +38828,21 @@ ${payload}` : payload;
         force ? "/availability?refresh=1" : "/availability"
       );
       if (disposed) return;
+      configMissing = res.ok && res.data.reason === "config-missing";
       const visible = res.ok && res.data.visible === true;
       reachable = visible && res.data.reachable === true;
       store.setOffline(!reachable);
+      if (res.ok && !configMissing) {
+        mountChatCardSlots();
+      }
+      if (configMissing) {
+        disposeChatCardSlots();
+        clearRetry();
+      }
       if (reachable) {
         retryAttempt = 0;
         clearRetry();
+        ensureIamEventStream({ resetBackoff: true });
       }
       if (visible) {
         if (!mounted) {
@@ -38777,13 +38853,15 @@ ${payload}` : payload;
       }
     } finally {
       checking = false;
-      if (!disposed && !reachable) scheduleRetry();
+      if (!disposed && !reachable && !configMissing) scheduleRetry();
     }
   }
   openIamEventStream();
   void refreshAvailability(false);
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     const onOnline = () => {
+      ensureIamEventStream({ resetBackoff: true });
+      if (configMissing) return;
       clearRetry();
       void refreshAvailability(true);
     };
@@ -38792,6 +38870,7 @@ ${payload}` : payload;
       scheduleRetry();
     };
     const onFocus = () => {
+      ensureIamEventStream({ resetBackoff: true });
       syncRightPaneMirror();
       if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
     };
@@ -38807,7 +38886,8 @@ ${payload}` : payload;
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     const onVisibility = () => {
       if (!document.hidden) {
-        void refreshAvailability(!mounted || store.getSnapshot().offline);
+        ensureIamEventStream({ resetBackoff: true });
+        if (!configMissing) void refreshAvailability(!mounted || store.getSnapshot().offline);
         if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
       }
     };
@@ -38856,6 +38936,7 @@ ${payload}` : payload;
       }
     }
     unmountSlots();
+    disposeChatCardSlots();
     if (styleDisposer) {
       try {
         styleDisposer();

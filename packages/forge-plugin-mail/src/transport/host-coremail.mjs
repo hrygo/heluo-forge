@@ -2185,6 +2185,8 @@ export function createHostCoremailTransport({
             if (upRes?.ok === true && upRes.status >= 200 && upRes.status < 300) {
               uploadRaw = String(upRes.bodyText ?? '');
               uploadOk = true;
+            } else if (upRes && (upRes.status === 302 || upRes.status === 401 || upRes.status === 403)) {
+              return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
             }
           } else {
             const upResp = await fetchImpl(uploadUrl, {
@@ -2196,6 +2198,8 @@ export function createHostCoremailTransport({
             if (upResp && upResp.ok) {
               uploadRaw = await upResp.text();
               uploadOk = true;
+            } else if (upResp && (upResp.status === 302 || upResp.status === 401 || upResp.status === 403)) {
+              return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
             }
           }
         } catch {
@@ -2209,6 +2213,9 @@ export function createHostCoremailTransport({
           parsedUpload = JSON.parse(uploadRaw);
         } catch {
           parsedUpload = null;
+        }
+        if (parsedUpload && typeof parsedUpload.code === 'string' && SESSION_REJECTION_CODES.has(parsedUpload.code)) {
+          return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
         }
         const attId = typeof parsedUpload?.var?.attachmentId === 'string' ? parsedUpload.var.attachmentId.trim() : '';
         if (!parsedUpload || parsedUpload.code !== 'S_OK' || !attId) {

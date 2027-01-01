@@ -348,7 +348,10 @@ function countMailMatches(db, { accountId, freeText, filters }) {
 
 function searchMail(db, { accountId, freeText, filters, limit, sort = 'recent', includeBodyExcerpt = true }) {
   const trimmed = freeText.trim();
-  const useFts = trimmed.length >= 3 && hasFtsTable(db);
+  // Model-facing tool searches (`includeBodyExcerpt === false`) MUST NOT query
+  // `mail_message_fts` (which indexes full `body_text` and creates a 3-char
+  // trigram existence oracle for DLP-blocked messages).
+  const useFts = includeBodyExcerpt && trimmed.length >= 3 && hasFtsTable(db);
   let rows = [];
   let engine = 'like';
   const extra = buildMailFilterClauses(filters);
@@ -394,8 +397,9 @@ function searchMail(db, { accountId, freeText, filters, limit, sort = 'recent', 
         sqlClauses.push("(m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR COALESCE(m.snippet, '') LIKE ? ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ? ESCAPE '\\')");
         params.push(pattern, pattern, pattern, pattern, pattern);
       } else {
-        sqlClauses.push("(m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR COALESCE(m.snippet, '') LIKE ? ESCAPE '\\')");
-        params.push(pattern, pattern, pattern, pattern);
+        // Metadata-only matching for model-facing search (never match unscanned body_text/snippet).
+        sqlClauses.push("(m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')");
+        params.push(pattern, pattern, pattern);
       }
     }
     sqlClauses.push(...extra.clauses);

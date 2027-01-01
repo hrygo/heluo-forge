@@ -586,9 +586,9 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
             sourceMessageId: detail.id,
             sourceFolderId: detail.folderId,
           });
-        } else if (sendRes.data.state === 'sent' || sendRes.data.state === 'sent_unknown') {
+        } else {
           store.setChatSendCard?.({
-            phase: sendRes.data.state === 'sent' ? 'sent' : 'sent_unknown',
+            phase: sendRes.data.state === 'sent' ? 'sent' : (sendRes.data.state === 'sent_unknown' ? 'sent_unknown' : 'sending'),
             draftId: saved.draftId,
             sourceMessageId: detail.id,
             sourceFolderId: detail.folderId,
@@ -823,9 +823,9 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
             sourceMessageId: detail?.id ?? null,
             sourceFolderId: detail?.folderId ?? null,
           });
-        } else if (res.data.state === 'sent' || res.data.state === 'sent_unknown') {
+        } else {
           store.setChatSendCard?.({
-            phase: res.data.state === 'sent' ? 'sent' : 'sent_unknown',
+            phase: res.data.state === 'sent' ? 'sent' : (res.data.state === 'sent_unknown' ? 'sent_unknown' : 'sending'),
             draftId: snapshotConf.draftId,
             sourceMessageId: detail?.id ?? null,
             sourceFolderId: detail?.folderId ?? null,

@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -840,6 +840,46 @@ export function migrateV12ToV13(db) {
   if (!settingsCols.has('embedded_chat_enabled')) {
     db.exec('ALTER TABLE mail_settings ADD COLUMN embedded_chat_enabled INTEGER NOT NULL DEFAULT 1 CHECK(embedded_chat_enabled IN (0, 1))');
   }
+}
+
+/**
+ * Forward idempotent migration v13 -> v14: widens `mail_recall_request.state`
+ * CHECK constraint to include `'submitting'` so in-flight recalls cannot be
+ * raced by `cancel` or re-attempted after a crash.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV13ToV14(db) {
+  const row = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mail_recall_request'",
+  ).get();
+  if (!row || typeof row.sql !== 'string') return;
+  if (row.sql.includes("'submitting'")) return;
+  db.exec(`
+    CREATE TABLE mail_recall_request_v14 (
+      recall_id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+      message_id TEXT NOT NULL,
+      server_mid TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('pending_approval', 'submitting', 'cancelled', 'recalled', 'failed_known', 'recall_unverified')),
+      recipients_result_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipients_result_json) = 1),
+      error_code TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(account_id, recall_id),
+      FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+    ) STRICT;
+    INSERT INTO mail_recall_request_v14 (
+      recall_id, account_id, message_id, server_mid, state,
+      recipients_result_json, error_code, created_at, updated_at
+    )
+    SELECT recall_id, account_id, message_id, server_mid, state,
+           recipients_result_json, error_code, created_at, updated_at
+    FROM mail_recall_request;
+    DROP TABLE mail_recall_request;
+    ALTER TABLE mail_recall_request_v14 RENAME TO mail_recall_request;
+    CREATE INDEX IF NOT EXISTS idx_mail_recall_acct_msg ON mail_recall_request(account_id, message_id, updated_at DESC);
+  `);
 }
 
 /**

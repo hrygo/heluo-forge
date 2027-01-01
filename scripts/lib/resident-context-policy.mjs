@@ -121,6 +121,7 @@ export function evaluatePolicy({
     // Active toolPackages delta check (per-package monotonic non-increasing)
     const prevTools = baseline.toolPackages ?? {};
     const currTools = current.toolPackages ?? {};
+    const approvedEnablements = new Set(Array.isArray(config.approvedEnablements) ? config.approvedEnablements : []);
     const addedPkgs = [];
     for (const [pkg, entry] of Object.entries(currTools)) {
       if (Object.hasOwn(prevTools, pkg)) {
@@ -143,12 +144,19 @@ export function evaluatePolicy({
           const delta = entry.totalTokens - prevSkills[bundle].totalTokens;
           policyViolations.push(`skillBundles.${bundle}: regression +${delta} tokens (${prevSkills[bundle].totalTokens} -> ${entry.totalTokens})`);
         }
+      } else if (frozen || !approvedEnablements.has(bundle)) {
+        policyViolations.push(`skillBundles.${bundle}: unapproved new repoStatic skill bundle (+${entry.totalTokens} tokens)`);
       }
     }
 
-    // Per-profile isolated Matched-Set Delta
+    // Per-profile isolated Matched-Set Delta (blocks negative-delta token laundering)
     const isLegitimateMigration = (pkg) => !frozen && prevPending.has(pkg) && !currPending.has(pkg);
     const legitimateAddedPkgs = addedPkgs.filter(isLegitimateMigration);
+    for (const pkg of addedPkgs) {
+      if (!isLegitimateMigration(pkg)) {
+        policyViolations.push(`toolPackages.${pkg}: unapproved new resident tool package (+${currTools[pkg]?.totalTokens ?? 0} tokens)`);
+      }
+    }
     for (const profile of ['office', 'dev']) {
       const prevTotal = baseline.profiles?.[profile]?.staticTotalTokens ?? 0;
       const currTotal = current.profiles?.[profile]?.staticTotalTokens ?? 0;
@@ -158,9 +166,10 @@ export function evaluatePolicy({
       for (const pkg of legitimateAddedPkgs) {
         if (enabledSet.has(pkg)) allowedDelta += currTools[pkg].totalTokens;
       }
-      if (prevEnabledSet) {
+      if (prevEnabledSet && !frozen) {
         for (const pkg of enabledSet) {
           if (prevEnabledSet.has(pkg)) continue;
+          if (!approvedEnablements.has(pkg)) continue;
           if (Object.hasOwn(prevTools, pkg)) {
             allowedDelta += Math.min(prevTools[pkg].totalTokens ?? 0, currTools[pkg]?.totalTokens ?? 0);
           }

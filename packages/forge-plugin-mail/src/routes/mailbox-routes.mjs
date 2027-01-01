@@ -2,7 +2,8 @@
  * Mailbox read/sync/triage/quick-summary/handoff sub-router for `/mail/v1`.
  */
 import { appendAuditEvent } from '../domain/audit.mjs';
-import { evaluateContextEgress } from '../domain/context-egress.mjs';
+import { evaluateContextEgress, stripBidiControls } from '../domain/context-egress.mjs';
+import { evaluateDraftDlp } from '../domain/dlp.mjs';
 import {
   extractPlainTextFromHtml,
   needsSanitizedHtmlUpgrade,
@@ -324,6 +325,215 @@ export async function handleMailboxRoutes({
     return true;
   }
 
+  // GET /resources/messages/:id — pure local, side-effect-free, DLP fail-closed endpoint for `dsh-resource://mail/*`
+  const resMsgMatch = /^\/resources\/messages\/([^/]+)$/u.exec(pathname);
+  if (method === 'GET' && resMsgMatch) {
+    const messageId = safeDecodeParam(resMsgMatch[1]);
+    const row = db.prepare(
+      'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    if (!row || row.spam_state !== 'clean') throw new MailError('NOT_FOUND');
+
+    const rawBody = row.body_text !== null
+      ? row.body_text
+      : (row.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : (row.snippet ?? ''));
+    const egress = evaluateContextEgress({
+      policy: typeof getPolicy === 'function' ? getPolicy() : null,
+      entries: [{
+        id: row.message_id,
+        spamState: row.spam_state,
+        subject: row.subject,
+        from: row.from_name ? `${row.from_name} <${row.from_addr ?? ''}>` : (row.from_addr ?? ''),
+        receivedAt: row.received_at,
+        text: rawBody,
+      }],
+      confirmDlp: false,
+    });
+    if (!egress.allowed) {
+      appendAuditEvent(db, {
+        at: toIsoUtc(clock()),
+        accountId,
+        actorEvent: 'system',
+        action: 'resource.read',
+        outcome: 'blocked',
+        code: egress.code,
+        ruleSetVersion: egress.ruleSetVersion ?? null,
+      });
+      throw new MailError(egress.code, {
+        details: {
+          reason: egress.reason ?? null,
+          hitCodes: egress.hitCodes,
+        },
+      });
+    }
+    const triageRow = db.prepare(
+      'SELECT priority, priority_source AS prioritySource, triage_state AS triageState, snooze_until AS snoozeUntil FROM mail_triage WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    const folderRow = db.prepare(
+      'SELECT display_name FROM mail_folder WHERE account_id = ? AND folder_id = ?',
+    ).get(accountId, row.folder_id);
+    const repliedIds = computeRepliedMessageIds(db, accountId, [{
+      id: row.message_id,
+      threadId: row.thread_id,
+      direction: row.direction,
+      receivedAt: row.received_at,
+    }]);
+    const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
+    const isRemoteDeleted = typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '';
+    const bodyHydrated = row.body_html_sanitized !== null || row.body_text !== null;
+    const bodyUnavailableReason = !bodyHydrated
+      ? (isRemoteDeleted ? 'remote_deleted' : 'offline_uncached')
+      : null;
+    appendAuditEvent(db, {
+      at: toIsoUtc(clock()),
+      accountId,
+      actorEvent: 'system',
+      action: 'resource.read',
+      outcome: 'ok',
+      ruleSetVersion: egress.ruleSetVersion ?? null,
+    });
+    const cleanAddr = (a) => ({
+      name: stripBidiControls(a?.name ?? ''),
+      email: stripBidiControls(a?.email ?? ''),
+    });
+    writeJson(res, 200, {
+      id: row.message_id,
+      folderId: row.folder_id,
+      folderName: folderRow?.display_name ? stripBidiControls(folderRow.display_name) : null,
+      spamState: 'clean',
+      direction: row.direction ?? 'inbound',
+      isRead: row.is_read === 1,
+      from: cleanAddr({ name: row.from_name ?? '', email: row.from_addr ?? '' }),
+      to: safeJsonArray(row.to_json).map(cleanAddr),
+      cc: safeJsonArray(row.cc_json).map(cleanAddr),
+      subject: stripBidiControls(row.subject ?? ''),
+      receivedAt: row.received_at,
+      snippet: stripBidiControls(String(row.snippet ?? '')).slice(0, 200),
+      bodyText: egress.text,
+      bodyHydrated,
+      bodyUnavailableReason,
+      hasAttachment: Number(row.has_attachment ?? 0) === 1,
+      attachmentCount: cleanAttachments.length,
+      priority: triageRow?.priority ?? 'P2',
+      prioritySource: triageRow?.prioritySource ?? 'system_default',
+      triageState: triageRow?.triageState ?? 'open',
+      snoozeUntil: triageRow?.snoozeUntil ?? null,
+      threadId: row.thread_id ?? null,
+      replied: repliedIds.has(row.message_id),
+    });
+    return true;
+  }
+
+  // GET /resources/messages/:id/thread — pure local, clean-only, DLP fail-closed
+  const resThreadMatch = /^\/resources\/messages\/([^/]+)\/thread$/u.exec(pathname);
+  if (method === 'GET' && resThreadMatch) {
+    const messageId = safeDecodeParam(resThreadMatch[1]);
+    const anchor = db.prepare(
+      'SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    if (!anchor || anchor.spam_state !== 'clean') throw new MailError('NOT_FOUND');
+    const thread = getMessageThread(db, { accountId, messageId });
+    const cleanItems = (thread.items ?? []).filter((item) => item.spamState === 'clean');
+    const egress = evaluateContextEgress({
+      policy: typeof getPolicy === 'function' ? getPolicy() : null,
+      entries: cleanItems.map((item) => ({
+        id: item.id,
+        spamState: 'clean',
+        subject: item.subject,
+        from: item.from?.name ? `${item.from.name} <${item.from.email ?? ''}>` : (item.from?.email ?? ''),
+        receivedAt: item.receivedAt,
+        text: item.snippet ?? '',
+      })),
+      confirmDlp: false,
+    });
+    if (!egress.allowed) {
+      appendAuditEvent(db, {
+        at: toIsoUtc(clock()),
+        accountId,
+        actorEvent: 'system',
+        action: 'resource.read',
+        outcome: 'blocked',
+        code: egress.code,
+        ruleSetVersion: egress.ruleSetVersion ?? null,
+      });
+      throw new MailError(egress.code, { details: { reason: egress.reason ?? null, hitCodes: egress.hitCodes } });
+    }
+    appendAuditEvent(db, {
+      at: toIsoUtc(clock()),
+      accountId,
+      actorEvent: 'system',
+      action: 'resource.read',
+      outcome: 'ok',
+      ruleSetVersion: egress.ruleSetVersion ?? null,
+    });
+    writeJson(res, 200, {
+      threadId: thread.threadId ?? null,
+      items: cleanItems.map((item) => ({
+        id: item.id,
+        folderId: item.folderId,
+        from: { name: stripBidiControls(item.from?.name ?? ''), email: stripBidiControls(item.from?.email ?? '') },
+        subject: stripBidiControls(item.subject ?? ''),
+        snippet: stripBidiControls(item.snippet ?? ''),
+        receivedAt: item.receivedAt,
+        isRead: item.isRead === true,
+        spamState: 'clean',
+        direction: item.direction ?? 'inbound',
+        priority: item.priority ?? 'P2',
+        triageState: item.triageState ?? 'open',
+      })),
+    });
+    return true;
+  }
+
+  // GET /resources/messages/:id/attachments — pure local, side-effect-free, DLP fail-closed metadata
+  const resAttMatch = /^\/resources\/messages\/([^/]+)\/attachments$/u.exec(pathname);
+  if (method === 'GET' && resAttMatch) {
+    const messageId = safeDecodeParam(resAttMatch[1]);
+    const row = db.prepare(
+      'SELECT message_id, spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    if (!row || row.spam_state !== 'clean') throw new MailError('NOT_FOUND');
+    const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
+    if (cleanAttachments.length > 0) {
+      const namesText = cleanAttachments.map((a) => stripBidiControls(a.fileName ?? '')).filter(Boolean).join('\n');
+      const dlp = evaluateDraftDlp({
+        policy: typeof getPolicy === 'function' ? getPolicy() : null,
+        subject: '',
+        text: namesText || 'attachment',
+      });
+      if (dlp.outcome === 'unavailable') {
+        throw new MailError('SAFETY_UNAVAILABLE', { details: { hitCodes: dlp.hitCodes } });
+      }
+      if (dlp.outcome === 'block') {
+        throw new MailError('DLP_BLOCKED', { details: { hitCodes: dlp.hitCodes } });
+      }
+      if (dlp.outcome === 'confirm_required') {
+        throw new MailError('DLP_CONFIRM_REQUIRED', { details: { hitCodes: dlp.hitCodes } });
+      }
+    }
+    const enriched = attachmentStore
+      ? attachmentStore.getMessageAttachmentsWithCache({
+        accountId,
+        messageId: row.message_id,
+        attachments: cleanAttachments,
+      })
+      : cleanAttachments;
+    writeJson(res, 200, {
+      spamBlocked: false,
+      attachments: enriched.map((item) => ({
+        id: item.id,
+        fileName: stripBidiControls(item.fileName ?? '未命名附件'),
+        mimeType: item.mimeType,
+        byteSize: item.byteSize,
+        isInline: item.isInline === true || item.kind === 'inline',
+        kind: item.kind,
+        remoteDeleted: item.remoteDeleted === true,
+        cache: item.cache ? { status: item.cache.status } : { status: 'pending' },
+      })),
+    });
+    return true;
+  }
+
   // GET /messages/:id/thread
   const threadMatch = /^\/messages\/([^/]+)\/thread$/u.exec(pathname);
   if (method === 'GET' && threadMatch) {
@@ -388,7 +598,7 @@ export async function handleMailboxRoutes({
     if (egress.confirmApplied === true) {
       handoffConfirmGrants?.grant({ accountId, messageId: row.message_id, connectionSeq });
     }
-    const wireTitle = String(row.subject || '（无主题）')
+    const wireTitle = stripBidiControls(String(row.subject || '（无主题）'))
       .replace(/[\r\n]+/gu, ' ')
       .replace(/\[/gu, '(')
       .replace(/\]/gu, ')')

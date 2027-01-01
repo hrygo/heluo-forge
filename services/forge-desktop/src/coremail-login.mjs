@@ -2,7 +2,7 @@
  * Desktop shell isolated Coremail login window & silent renewal bridge
  * (`CORP-DSH-DESIGN-040K §4`).
  */
-import { createAuthLayout, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
+import { createAuthLayout, TOOLBAR_HEIGHT, toolbarStatus, TOOLBAR_URL, WEB_PREFERENCES } from './auth-frame.mjs';
 import { COREMAIL_AUTH_CODES, isValidAccountHash } from './coremail-channel.mjs';
 import {
   buildPrefillLockScript,
@@ -452,7 +452,7 @@ export function createDesktopCoremailLogin(electron, {
         const layout = createAuthLayout({ modal: win, view: pageView, contents: pageView.webContents });
         const applyLayout = () => {
           const [w] = win.getContentSize?.() ?? [1080];
-          barView.setBounds?.({ x: 0, y: 0, width: w, height: 52 });
+          barView.setBounds?.({ x: 0, y: 0, width: w, height: TOOLBAR_HEIGHT });
           layout();
         };
         applyLayout();
@@ -748,11 +748,21 @@ export function createDesktopCoremailLogin(electron, {
     };
   }
 
+  const clearInFlightByAccount = new Map();
+
+  async function waitForClear(accountHash) {
+    const pendingClear = clearInFlightByAccount.get(accountHash);
+    if (pendingClear) {
+      await pendingClear.catch(() => {});
+    }
+  }
+
   return {
     async authenticate({ mode, accountHash, canonicalEmail }) {
       const config = resolveConfig();
       if (!config) return { ok: false, code: COREMAIL_AUTH_CODES.UNAVAILABLE };
 
+      await waitForClear(accountHash);
       const existing = activeByAccount.get(accountHash);
       if (existing) {
         // Single-flight: merge concurrent silent renewals; refuse stacking interactive windows.
@@ -799,17 +809,28 @@ export function createDesktopCoremailLogin(electron, {
       if (!isValidAccountHash(accountHash)) {
         return;
       }
-      this.abort(accountHash);
-      for (const prefix of ['persist:coremail-auth-', 'coremail-auth-mem-']) {
-        const part = electron.session?.fromPartition?.(`${prefix}${accountHash}`);
-        if (part?.closeAllConnections) {
-          await part.closeAllConnections();
+      const prev = clearInFlightByAccount.get(accountHash) ?? Promise.resolve();
+      const run = prev.catch(() => {}).then(async () => {
+        this.abort(accountHash);
+        for (const prefix of ['persist:coremail-auth-', 'coremail-auth-mem-']) {
+          const part = electron.session?.fromPartition?.(`${prefix}${accountHash}`);
+          if (part?.closeAllConnections) {
+            await part.closeAllConnections();
+          }
+          if (part?.clearStorageData) {
+            await part.clearStorageData();
+          }
+          if (part?.clearCache) {
+            await part.clearCache();
+          }
         }
-        if (part?.clearStorageData) {
-          await part.clearStorageData();
-        }
-        if (part?.clearCache) {
-          await part.clearCache();
+      });
+      clearInFlightByAccount.set(accountHash, run);
+      try {
+        await run;
+      } finally {
+        if (clearInFlightByAccount.get(accountHash) === run) {
+          clearInFlightByAccount.delete(accountHash);
         }
       }
     },

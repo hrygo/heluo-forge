@@ -7,6 +7,7 @@
  * - `statusFields` strictly whitelists `['todoId', 'todoStatus']` so mail content never flows back to the model.
  */
 import { MailError } from '../transport/error-map.mjs';
+import { stripBidiControls } from './context-egress.mjs';
 import { createTodo } from './todos.mjs';
 
 export const MAIL_CREATE_TODO_ACTION = 'forge-mail.create-todo';
@@ -34,7 +35,7 @@ export function parseCreateTodoCardDetails(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { success: false, error: { code: 'invalid_details' } };
   }
-  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  const title = typeof raw.title === 'string' ? stripBidiControls(raw.title).trim() : '';
   if (!title || title.length > 200) {
     return { success: false, error: { code: 'invalid_title' } };
   }
@@ -88,7 +89,7 @@ export function parseCreateTodoCardDetails(raw) {
     if (typeof raw.waitingOn !== 'string') {
       return { success: false, error: { code: 'invalid_waiting_on' } };
     }
-    waitingOn = raw.waitingOn.trim();
+    waitingOn = stripBidiControls(raw.waitingOn).trim();
     if (waitingOn.length > 120) {
       return { success: false, error: { code: 'invalid_waiting_on' } };
     }
@@ -121,6 +122,7 @@ function readLatestDecision(actionCards, session, cardId) {
 export function createMailActionCardKind({
   db,
   resolveIdentity,
+  resolveIdentityAsync = null,
   ensureBinding,
   isConnected = () => true,
   getActionCards,
@@ -173,7 +175,20 @@ export function createMailActionCardKind({
       if (verb !== 'create') {
         return { status: 'refused', reason: 'unavailable' };
       }
-      const live = resolveIdentity?.();
+      let liveRaw = null;
+      try {
+        liveRaw = typeof resolveIdentityAsync === 'function'
+          ? await resolveIdentityAsync()
+          : await resolveIdentity?.();
+      } catch (err) {
+        if (err && typeof err === 'object' && err.code === 'IAM_DENIED') {
+          return { status: 'refused', reason: 'access-denied' };
+        }
+        throw err;
+      }
+      const live = liveRaw && typeof liveRaw === 'object' && 'ok' in liveRaw
+        ? (liveRaw.ok ? liveRaw : null)
+        : liveRaw;
       if (!live || !isConnected(live.accountId)) {
         return { status: 'refused', reason: 'access-denied' };
       }
@@ -190,6 +205,12 @@ export function createMailActionCardKind({
       const parsed = parseCreateTodoCardDetails(proposal.details);
       if (!parsed.success) {
         return { status: 'refused', reason: 'unavailable' };
+      }
+      // Anti-TOCTOU: if proposal.title is provided, it must match the exact title being persisted.
+      if (typeof proposal.title === 'string' && proposal.title.trim() !== '') {
+        if (stripBidiControls(proposal.title).trim() !== parsed.data.title) {
+          return { status: 'refused', reason: 'unavailable' };
+        }
       }
 
       try {

@@ -262,13 +262,18 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
         assert.equal(readMeta.kind, 'mail-error');
       }
 
-      // EGM P0-1: forge_mail_search must never leak body_text excerpts (bypassing ContextEgressGate).
+      // EGM-B02: forge_mail_search fails closed on unavailable policy and never leaks body_text excerpts or DLP-blocked snippets.
       const searchRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sub', scope: 'mail' });
-      assert.equal(searchRes.ok, true, label);
-      const hit = (searchRes.mail ?? []).find((m) => m.id === 'm_eg');
-      if (hit) {
-        assert.equal('excerpt' in hit, false, label);
-        assert.equal(JSON.stringify(searchRes).includes('Sensitive text'), false, label);
+      if (expectedCode === 'SAFETY_UNAVAILABLE') {
+        assert.equal(searchRes.ok, false, label);
+        assert.equal(searchRes.code, 'SAFETY_UNAVAILABLE', label);
+      } else {
+        assert.equal(searchRes.ok, true, label);
+        const hit = (searchRes.mail ?? []).find((m) => m.id === 'm_eg');
+        if (hit) {
+          assert.equal('excerpt' in hit, false, label);
+          assert.equal(JSON.stringify(searchRes).includes('Sensitive text'), false, label);
+        }
       }
       const sensitiveQueryRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sensitive', scope: 'mail' });
       assert.equal(JSON.stringify(sensitiveQueryRes).includes('Sensitive text'), false, label);

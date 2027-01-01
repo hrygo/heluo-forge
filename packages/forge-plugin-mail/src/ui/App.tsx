@@ -1071,6 +1071,7 @@ export function App({
           setSelectedBatchIds((prev) => prev.filter((id) => id !== message.id));
         }
         setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: effectiveState } : prev));
+        store.notifyResourceInvalidated?.({ kind: 'message', messageId: message.id });
         setMessages((prev) => {
           if (!shouldRemoveFromCurrentList) {
             return prev.map((m) => (m.id === message.id ? { ...m, triageState: effectiveState } : m));
@@ -1119,6 +1120,7 @@ export function App({
       });
       if (res.ok) {
         setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: res.data.triageState } : prev));
+        store.notifyResourceInvalidated?.({ kind: 'message', messageId: message.id });
         setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, triageState: res.data.triageState } : m)));
         setUndoState(null);
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -2085,6 +2087,7 @@ export function App({
       if (res.ok) {
         const shouldRemoveSnoozed = Boolean(triageFilterRef.current && triageFilterRef.current !== 'snoozed');
         setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, triageState: 'snoozed', snoozeUntil: snoozeUntilIso } : prev));
+        store.notifyResourceInvalidated?.({ kind: 'message', messageId: msg.id });
         setMessages((prev) => {
           if (!shouldRemoveSnoozed) {
             return prev.map((m) => (m.id === msg.id ? { ...m, triageState: 'snoozed' } : m));

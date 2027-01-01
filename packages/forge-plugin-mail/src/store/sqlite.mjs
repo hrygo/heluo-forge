@@ -20,6 +20,7 @@ import {
   migrateV10ToV11,
   migrateV11ToV12,
   migrateV12ToV13,
+  migrateV13ToV14,
   SCHEMA_V1_DDL,
   SCHEMA_VERSION,
 } from './migrations.mjs';
@@ -173,29 +174,14 @@ export function migrateDatabase(db) {
       migrateV10ToV11(db);
       migrateV11ToV12(db);
       migrateV12ToV13(db);
+      migrateV13ToV14(db);
       ensureFtsTable(db);
       backfillFtsIfEmpty(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
-    } else {
-      // Ensure idempotency even if called on an already migrated v13 DB.
-      db.exec(SCHEMA_V1_DDL);
-      migrateV1ToV2(db);
-      migrateV2ToV3(db);
-      migrateV3ToV4(db);
-      migrateV4ToV5(db);
-      migrateV5ToV6(db);
-      migrateV6ToV7(db);
-      migrateV7ToV8(db);
-      migrateV8ToV9(db);
-      migrateV9ToV10(db);
-      migrateV10ToV11(db);
-      migrateV11ToV12(db);
-      migrateV12ToV13(db);
-      ensureFtsTable(db);
-      backfillFtsIfEmpty(db);
     }
+    // Cold-start fast path (P12): when `currentVersion === SCHEMA_VERSION`, skip re-running all migrations & FTS backfill.
 
     return SCHEMA_VERSION;
   });

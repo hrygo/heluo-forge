@@ -201,3 +201,86 @@ export function evaluateContextEgress({
     confirmApplied: dlp.outcome === 'confirm_required' && confirmDlp,
   };
 }
+
+export const DLP_CONFIRM_REDACTED_PLACEHOLDER = '（内容命中安全确认规则，请前往小原邮件工作台查看）';
+
+/**
+ * Scan & sanitize a list of tool-returned items through `ctx.policy.scanContent`
+ * (fail-closed) and `stripBidiControls`.
+ *
+ * Fast path: scans the joined batch once; if `allow`, returns sanitized items in O(1)
+ * policy calls. Only when a batch triggers `block` or `confirm_required` does it
+ * inspect items individually — dropping `block` entries and redacting `confirm_required`
+ * entries so raw sensitive text never reaches the model.
+ */
+export function scanToolItemsEgress({
+  policy,
+  items,
+  extractText,
+  sanitizeItem = (item) => item,
+  redactItem,
+}) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) {
+    return { allowed: true, code: 'OK', items: [], blockedCount: 0, redactedCount: 0, ruleSetVersion: null };
+  }
+  const texts = list.map((item) => stripBidiControls(String(extractText(item) ?? '')).trim());
+  const batchText = texts.filter(Boolean).join('\n\n').slice(0, CONTEXT_EGRESS_MAX_UTF16);
+  const batchDlp = evaluateDraftDlp({ policy, subject: '', text: batchText || 'empty' });
+  if (batchDlp.outcome === 'unavailable') {
+    return {
+      allowed: false,
+      code: 'SAFETY_UNAVAILABLE',
+      items: [],
+      blockedCount: 0,
+      redactedCount: 0,
+      ruleSetVersion: batchDlp.ruleSetVersion ?? null,
+    };
+  }
+  if (batchDlp.outcome === 'allow') {
+    return {
+      allowed: true,
+      code: 'OK',
+      items: list.map((item) => sanitizeItem(item)),
+      blockedCount: 0,
+      redactedCount: 0,
+      ruleSetVersion: batchDlp.ruleSetVersion ?? null,
+    };
+  }
+  const safeItems = [];
+  let blockedCount = 0;
+  let redactedCount = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const itemText = texts[i];
+    const res = evaluateDraftDlp({ policy, subject: '', text: itemText || 'empty' });
+    if (res.outcome === 'unavailable') {
+      return {
+        allowed: false,
+        code: 'SAFETY_UNAVAILABLE',
+        items: [],
+        blockedCount,
+        redactedCount,
+        ruleSetVersion: res.ruleSetVersion ?? null,
+      };
+    }
+    if (res.outcome === 'block') {
+      blockedCount += 1;
+      continue;
+    }
+    if (res.outcome === 'confirm_required') {
+      redactedCount += 1;
+      safeItems.push(typeof redactItem === 'function' ? redactItem(sanitizeItem(item)) : sanitizeItem(item));
+      continue;
+    }
+    safeItems.push(sanitizeItem(item));
+  }
+  return {
+    allowed: true,
+    code: 'OK',
+    items: safeItems,
+    blockedCount,
+    redactedCount,
+    ruleSetVersion: batchDlp.ruleSetVersion ?? null,
+  };
+}
