@@ -692,7 +692,7 @@ export function createMailStore(
       emit({ statusMessage: '目标工作台暂未启用或无法跳转' });
       return false;
     },
-    openRightPane(target, sessionId) {
+    openRightPane(target, sessionId, options) {
       const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       if (sid) {
         emit({
@@ -703,6 +703,9 @@ export function createMailStore(
       }
       if (typeof hooks.openRightPane === 'function' && hooks.openRightPane(target, sid)) {
         return true;
+      }
+      if (options?.fallbackToMailPanel === false) {
+        return false;
       }
       emit({
         pendingNavigation: target.mode === 'compose'
@@ -1088,6 +1091,8 @@ export function apply(ctx: SlotContext): void {
     openTabs?: { getSnapshot?: () => unknown; subscribe?: (cb: () => void) => (() => void) | void };
     openTab?: (kind: string, options?: Record<string, unknown>) => void;
     openTabIn?: (sessionId: string, kind: string, options?: Record<string, unknown>) => string | undefined;
+    isShowingIn?: (sessionId: string, tabId: string) => boolean;
+    flashOf?: (sessionId: string) => { getSnapshot?: () => { paneId?: string; serial?: number } | undefined } | undefined;
     isExpanded?: () => boolean;
     toggleExpanded?: () => void;
     active?: () => { id?: string; kind?: string } | undefined;
@@ -1300,6 +1305,32 @@ export function apply(ctx: SlotContext): void {
     }
   };
 
+  const findOpenMailTabId = (sid: string): string | null => {
+    try {
+      const entries = sidebarRightRef?.openTabs?.getSnapshot?.();
+      if (!Array.isArray(entries)) return null;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as { sessionId?: unknown; kind?: unknown; tabId?: unknown };
+        if (rec.sessionId === sid && rec.kind === MAIN_PANEL_KEY && typeof rec.tabId === 'string' && rec.tabId) {
+          return rec.tabId;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const readFlashSerial = (sid: string): number | null => {
+    try {
+      const serial = sidebarRightRef?.flashOf?.(sid)?.getSnapshot?.()?.serial;
+      return typeof serial === 'number' && Number.isFinite(serial) ? serial : null;
+    } catch {
+      return null;
+    }
+  };
+
   const openRightPaneHook = (_target?: unknown, sessionId?: string | null): boolean => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) {
       return false;
@@ -1309,9 +1340,25 @@ export function apply(ctx: SlotContext): void {
       const reqSid = normHostSid(sessionId);
       if (reqSid && reqSid !== onScreenSid) {
         if (typeof sidebarRightRef.openTabIn !== 'function') return false;
+        const beforeTabId = findOpenMailTabId(reqSid);
+        const beforeFlash = readFlashSerial(reqSid);
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
-        if (typeof tabId !== 'string' || !tabId) return false;
-        openedTabIdBySession.set(reqSid, tabId);
+        if (typeof tabId === 'string' && tabId) {
+          openedTabIdBySession.set(reqSid, tabId);
+          store.setRightPaneOpen?.(true, reqSid);
+          return true;
+        }
+        // Hosts exposing isShowingIn return TabId | undefined authoritatively; undefined means not adopted.
+        if (typeof sidebarRightRef.isShowingIn === 'function') return false;
+        // Older hosts whose openTabIn returns void confirm synchronous store commit via openTabs / flashOf.
+        const afterTabId = findOpenMailTabId(reqSid);
+        if (!afterTabId) return false;
+        const newlyOpened = beforeTabId === null || afterTabId !== beforeTabId;
+        const afterFlash = readFlashSerial(reqSid);
+        const flashAdvanced = afterFlash !== null && (beforeFlash === null ? afterFlash > 0 : afterFlash > beforeFlash);
+        const knownAdoptedInWindow = openedTabIdBySession.get(reqSid) === afterTabId;
+        if (!newlyOpened && !flashAdvanced && !knownAdoptedInWindow) return false;
+        openedTabIdBySession.set(reqSid, afterTabId);
         store.setRightPaneOpen?.(true, reqSid);
         return true;
       }
@@ -1456,7 +1503,7 @@ export function apply(ctx: SlotContext): void {
           mode: clonedPayload.mode === 'reply' ? 'reply' : 'read',
           messageId: clonedPayload.messageId,
           ...(clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}),
-        }, sid);
+        }, sid, { fallbackToMailPanel: false });
       }
       store.setHandoffGuidance?.({
         text: guidanceText,

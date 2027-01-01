@@ -33526,7 +33526,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       emit({ statusMessage: "\u76EE\u6807\u5DE5\u4F5C\u53F0\u6682\u672A\u542F\u7528\u6216\u65E0\u6CD5\u8DF3\u8F6C" });
       return false;
     },
-    openRightPane(target, sessionId) {
+    openRightPane(target, sessionId, options) {
       const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       if (sid) {
         emit({
@@ -33537,6 +33537,9 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       }
       if (typeof hooks.openRightPane === "function" && hooks.openRightPane(target, sid)) {
         return true;
+      }
+      if (options?.fallbackToMailPanel === false) {
+        return false;
       }
       emit({
         pendingNavigation: target.mode === "compose" ? target.draftId ? { view: "mail", draftId: target.draftId } : { view: "mail", openComposeNew: true } : target.mode === "reply" && target.messageId ? { view: "mail", composeReplyMessageId: target.messageId } : target.messageId ? { view: "mail", messageId: target.messageId, ...target.folderId ? { folderId: target.folderId } : {} } : { view: "mail" }
@@ -34010,6 +34013,30 @@ ${payload}` : payload;
       return null;
     }
   };
+  const findOpenMailTabId = (sid) => {
+    try {
+      const entries = sidebarRightRef?.openTabs?.getSnapshot?.();
+      if (!Array.isArray(entries)) return null;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry;
+        if (rec.sessionId === sid && rec.kind === MAIN_PANEL_KEY && typeof rec.tabId === "string" && rec.tabId) {
+          return rec.tabId;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+  const readFlashSerial = (sid) => {
+    try {
+      const serial = sidebarRightRef?.flashOf?.(sid)?.getSnapshot?.()?.serial;
+      return typeof serial === "number" && Number.isFinite(serial) ? serial : null;
+    } catch {
+      return null;
+    }
+  };
   const openRightPaneHook = (_target, sessionId) => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) {
       return false;
@@ -34019,9 +34046,23 @@ ${payload}` : payload;
       const reqSid = normHostSid(sessionId);
       if (reqSid && reqSid !== onScreenSid) {
         if (typeof sidebarRightRef.openTabIn !== "function") return false;
+        const beforeTabId = findOpenMailTabId(reqSid);
+        const beforeFlash = readFlashSerial(reqSid);
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
-        if (typeof tabId !== "string" || !tabId) return false;
-        openedTabIdBySession.set(reqSid, tabId);
+        if (typeof tabId === "string" && tabId) {
+          openedTabIdBySession.set(reqSid, tabId);
+          store.setRightPaneOpen?.(true, reqSid);
+          return true;
+        }
+        if (typeof sidebarRightRef.isShowingIn === "function") return false;
+        const afterTabId = findOpenMailTabId(reqSid);
+        if (!afterTabId) return false;
+        const newlyOpened = beforeTabId === null || afterTabId !== beforeTabId;
+        const afterFlash = readFlashSerial(reqSid);
+        const flashAdvanced = afterFlash !== null && (beforeFlash === null ? afterFlash > 0 : afterFlash > beforeFlash);
+        const knownAdoptedInWindow = openedTabIdBySession.get(reqSid) === afterTabId;
+        if (!newlyOpened && !flashAdvanced && !knownAdoptedInWindow) return false;
+        openedTabIdBySession.set(reqSid, afterTabId);
         store.setRightPaneOpen?.(true, reqSid);
         return true;
       }
@@ -34152,7 +34193,7 @@ ${payload}` : payload;
           mode: clonedPayload.mode === "reply" ? "reply" : "read",
           messageId: clonedPayload.messageId,
           ...clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}
-        }, sid);
+        }, sid, { fallbackToMailPanel: false });
       }
       store.setHandoffGuidance?.({
         text: guidanceText,

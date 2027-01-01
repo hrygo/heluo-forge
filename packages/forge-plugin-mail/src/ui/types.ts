@@ -834,7 +834,7 @@ export interface MailSharedStore {
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
-  openRightPane?(target: RightPaneTarget, sessionId?: string | null): boolean;
+  openRightPane?(target: RightPaneTarget, sessionId?: string | null, options?: { fallbackToMailPanel?: boolean }): boolean;
   toggleRightPane?(sessionId?: string | null): boolean;
   setRightPaneOpen?(open: boolean, sessionId?: string | null): void;
   getActiveSessionId?(): string | null;
