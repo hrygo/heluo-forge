@@ -26,8 +26,8 @@ function pushedBranches(input) {
   return branches;
 }
 
-function publishedBase() {
-  for (const candidate of ['origin/main', 'origin/HEAD', 'main']) {
+function resolveRef(candidates) {
+  for (const candidate of candidates) {
     try {
       return gitOutput(['rev-parse', '--verify', `${candidate}^{commit}`]).trim();
     } catch {
@@ -37,18 +37,52 @@ function publishedBase() {
   return '';
 }
 
+function isAncestor(ancestor, descendant) {
+  try {
+    gitOutput(['merge-base', '--is-ancestor', ancestor, descendant]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mergeBase(a, b) {
+  try {
+    return gitOutput(['merge-base', a, b]).trim();
+  } catch {
+    return '';
+  }
+}
+
+function publishedBase() {
+  return resolveRef(['origin/main', 'origin/HEAD', 'main']);
+}
+
+function alphaBase(mainSha) {
+  if (!mainSha) return '';
+  const alphaSha = resolveRef(['origin/alpha', 'alpha']);
+  if (!alphaSha || alphaSha === mainSha) return '';
+  return isAncestor(mainSha, alphaSha) ? alphaSha : '';
+}
+
 function baseFor(branch) {
   // Replaying a branch onto a newer base brings already-published commits into
   // "<remote tip>..<head>", where they look like missing attestations. The merge
   // base with the base branch keeps only what this branch actually delivers; a
   // push of the base branch itself is measured against its own remote tip.
+  // Branches cut from alpha (when alpha descends from main) also exclude
+  // already-published alpha commits so release/feature PRs targeting alpha pass.
   const published = publishedBase();
   if (published && branch.name !== 'main') {
-    try {
-      return gitOutput(['merge-base', published, branch.localSha]).trim();
-    } catch {
-      // Fall back to the remote tip below.
+    const mainMergeBase = mergeBase(published, branch.localSha);
+    if (branch.name !== 'alpha') {
+      const alpha = alphaBase(published);
+      const alphaMergeBase = alpha ? mergeBase(alpha, branch.localSha) : '';
+      if (alphaMergeBase && (!mainMergeBase || (alphaMergeBase !== mainMergeBase && isAncestor(mainMergeBase, alphaMergeBase)))) {
+        return alphaMergeBase;
+      }
     }
+    if (mainMergeBase) return mainMergeBase;
   }
   if (branch.remoteSha && !ZERO.test(branch.remoteSha)) return branch.remoteSha;
   return published;
