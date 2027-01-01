@@ -134,3 +134,54 @@ test('deleting a remote branch is not verified', t => {
   assert.equal(removal.status, 0, removal.stderr);
   assert.notEqual(f.spawn(['rev-parse', '--verify', 'origin/feat']).status, 0);
 });
+
+test('an attested branch cut from alpha carrying a server merge commit pushes', t => {
+  const f = setup(t);
+  baseline(f);
+  f.git(['checkout', '-qb', 'alpha']);
+  writeFileSync(join(f.repo, 'alpha-squashed.txt'), 'squashed\n');
+  f.git(['add', 'alpha-squashed.txt']);
+  f.git(['commit', '-q', '--no-verify', '-m', 'alpha squashed feature (#2)']);
+  assert.equal(f.push(['--no-verify', 'origin', 'alpha']).status, 0);
+  f.git(['checkout', '-qb', 'chore/release-alpha']);
+  f.commit('release-note.txt', 'ok\n', 'release note');
+  const push = f.push(['origin', 'chore/release-alpha']);
+  assert.equal(push.status, 0, push.stderr);
+  assert.equal(f.spawn(['rev-parse', '--verify', 'origin/chore/release-alpha']).status, 0);
+});
+
+test('an unsigned commit on a branch cut from alpha is still blocked', t => {
+  const f = setup(t);
+  baseline(f);
+  f.git(['checkout', '-qb', 'alpha']);
+  writeFileSync(join(f.repo, 'alpha-squashed.txt'), 'squashed\n');
+  f.git(['add', 'alpha-squashed.txt']);
+  f.git(['commit', '-q', '--no-verify', '-m', 'alpha squashed feature (#2)']);
+  assert.equal(f.push(['--no-verify', 'origin', 'alpha']).status, 0);
+  f.git(['checkout', '-qb', 'alpha-unsigned']);
+  writeFileSync(join(f.repo, 'note.txt'), 'SYNTHETICWORD\n');
+  f.git(['add', 'note.txt']);
+  f.git(['commit', '-q', '--no-verify', '-m', 'bypass']);
+  const push = f.push(['origin', 'alpha-unsigned']);
+  assert.notEqual(push.status, 0);
+  assert.match(push.stderr, /missing Sensitive-Scan trailer/u);
+  assert.doesNotMatch(push.stderr, /SYNTHETICWORD/u);
+});
+
+test('diverged alpha not containing main is not trusted as baseline', t => {
+  const f = setup(t);
+  baseline(f);
+  f.git(['checkout', '-qb', 'alpha']);
+  writeFileSync(join(f.repo, 'alpha-squashed.txt'), 'squashed\n');
+  f.git(['add', 'alpha-squashed.txt']);
+  f.git(['commit', '-q', '--no-verify', '-m', 'alpha squashed feature (#2)']);
+  assert.equal(f.push(['--no-verify', 'origin', 'alpha']).status, 0);
+  f.git(['checkout', '-q', 'main']);
+  f.commit('main-next.txt', 'next\n', 'main advances');
+  assert.equal(f.push(['origin', 'main']).status, 0);
+  f.git(['checkout', '-qb', 'from-stale-alpha', 'alpha']);
+  f.commit('rel.txt', 'ok\n', 'release note');
+  const push = f.push(['origin', 'from-stale-alpha']);
+  assert.notEqual(push.status, 0);
+  assert.match(push.stderr, /missing Sensitive-Scan trailer/u);
+});
