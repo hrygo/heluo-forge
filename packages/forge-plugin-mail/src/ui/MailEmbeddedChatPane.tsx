@@ -1,0 +1,611 @@
+import * as React from 'react';
+import {
+  IconAlertTriangle,
+  IconChevronDown,
+  IconExternalLink,
+  IconMail,
+  IconPlus,
+  IconSparkles,
+  IconX,
+} from './icons.tsx';
+import type {
+  MailEmbeddedChatBridge,
+  MailSessionReference,
+  MailSharedStore,
+  MailWorkspaceSessionSummary,
+} from './types.ts';
+
+export interface MailEmbeddedChatPaneProps {
+  store: MailSharedStore;
+  bridge?: MailEmbeddedChatBridge | null;
+  SessionProvider?: React.ComponentType<{ session: MailSessionReference; children?: React.ReactNode }>;
+  renderSlot?: (name: string, props?: Record<string, unknown>) => React.ReactNode;
+  activeMessage?: { id: string; folderId?: string; subject?: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
+  onHandoffDraft?: (prompt: string) => void;
+}
+
+const MIN_WIDTH = 340;
+const MAX_WIDTH = 560;
+const DEFAULT_WIDTH = 420;
+const WIDTH_STORAGE_KEY = 'fmail_embedded_chat_width';
+
+const STARTER_PROMPTS: Array<{ id: string; label: string; prompt: string }> = [
+  { id: 'summary', label: '总结要点', prompt: '请提炼当前邮件的核心结论与关键时间节点，并列出需要我确认的事项。' },
+  { id: 'reply', label: '起草回复', prompt: '请基于当前邮件帮我拟一封简洁得体的回复草稿（仅草稿，不自动发送）。' },
+  { id: 'todos', label: '提取待办', prompt: '请识别当前邮件中需要跟进的行动项，列出负责人、截止时间与建议优先级。' },
+];
+
+function readSavedWidth(): number {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_WIDTH;
+    const parsed = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
+    if (Number.isFinite(parsed) && parsed >= MIN_WIDTH && parsed <= MAX_WIDTH) return Math.round(parsed);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return DEFAULT_WIDTH;
+}
+
+function saveWidth(width: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
+export function MailEmbeddedChatPane({
+  store,
+  bridge = null,
+  SessionProvider,
+  renderSlot,
+  activeMessage = null,
+}: MailEmbeddedChatPaneProps) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  const [width, setWidth] = React.useState<number>(() => readSavedWidth());
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [sessions, setSessions] = React.useState<MailWorkspaceSessionSummary[]>([]);
+  const [heldRef, setHeldRef] = React.useState<MailSessionReference | null>(null);
+  const [busyAction, setBusyAction] = React.useState(false);
+  const filledNonceRef = React.useRef<number>(0);
+  const draggingRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const heldRefMutable = React.useRef<MailSessionReference | null>(null);
+  const bridgeRef = React.useRef(bridge);
+  bridgeRef.current = bridge;
+  const latestStateRef = React.useRef(snap.embeddedChat);
+  latestStateRef.current = snap.embeddedChat;
+
+  const releaseHeld = React.useCallback((target: MailSessionReference | null) => {
+    if (!target) return;
+    if (bridgeRef.current?.releaseActiveSession) {
+      bridgeRef.current.releaseActiveSession(target);
+      return;
+    }
+    try { target.release(); } catch { /* ignore */ }
+  }, []);
+
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+
+  const embedded = snap.embeddedChat;
+  const open = Boolean(embedded?.open);
+  const workspaceId = embedded?.workspaceId ?? snap.mailWorkspace?.workspaceId ?? null;
+  const sessionId = embedded?.sessionId ?? null;
+  const status = embedded?.status ?? 'idle';
+  const liveWorkspaceMeta = React.useMemo(
+    () => (workspaceId && bridge ? bridge.getWorkspaceMeta(workspaceId) : null),
+    [bridge, workspaceId, sessions],
+  );
+  const workspaceTitle = liveWorkspaceMeta?.title || embedded?.workspaceTitle || snap.mailWorkspace?.title || '小原邮件WS';
+  const currentSessionSummary = React.useMemo(
+    () => sessions.find((s) => s.sessionId === sessionId) ?? null,
+    [sessions, sessionId],
+  );
+  const sessionLabel = currentSessionSummary?.title || (sessionId ? '新对话' : '未选择对话');
+
+  // Keep workspace session list synced with live workspace/session stores.
+  React.useEffect(() => {
+    if (!open || !bridge || !workspaceId) {
+      setSessions([]);
+      return undefined;
+    }
+    const refresh = () => {
+      try {
+        setSessions(bridge.listWorkspaceSessions(workspaceId));
+      } catch {
+        setSessions([]);
+      }
+    };
+    refresh();
+    return bridge.subscribeWorkspaceSessions(refresh);
+  }, [bridge, open, workspaceId]);
+
+  // Retain active session while the embedded pane is open and release cleanly on switch/close/unmount.
+  React.useEffect(() => {
+    if (!open || !bridge || !sessionId || !SessionProvider || !renderSlot || snap.iamDenied) {
+      if (heldRefMutable.current) {
+        releaseHeld(heldRefMutable.current);
+        heldRefMutable.current = null;
+        setHeldRef(null);
+      }
+      return undefined;
+    }
+    if (heldRefMutable.current?.sessionId === sessionId) {
+      return undefined;
+    }
+    if (heldRefMutable.current) {
+      releaseHeld(heldRefMutable.current);
+      heldRefMutable.current = null;
+    }
+    try {
+      const nextRef = bridge.retainSession(sessionId);
+      heldRefMutable.current = nextRef;
+      setHeldRef(nextRef);
+    } catch {
+      store.setEmbeddedChatState?.({
+        status: 'error',
+        error: '无法连接当前对话，请点击「新建对话」重试。',
+      });
+    }
+    return undefined;
+  }, [SessionProvider, bridge, open, releaseHeld, renderSlot, sessionId, snap.iamDenied, store]);
+
+  React.useEffect(() => () => {
+    if (heldRefMutable.current) {
+      releaseHeld(heldRefMutable.current);
+      heldRefMutable.current = null;
+    }
+  }, [releaseHeld]);
+
+  // Fill draft once per pendingPromptNonce after retained session is mounted (strictly draft-only, zero auto-send).
+  React.useEffect(() => {
+    const prompt = embedded?.pendingPrompt;
+    const nonce = embedded?.pendingPromptNonce ?? 0;
+    if (!open || !bridge || !heldRef || !prompt || !nonce) return;
+    if (filledNonceRef.current === nonce) return;
+    if (heldRef.sessionId !== sessionId) return;
+    filledNonceRef.current = nonce;
+    void bridge.fillSessionDraft(heldRef, prompt).then((outcome) => {
+      if (outcome === 'draft') {
+        store.setEmbeddedChatState?.({ pendingPrompt: null });
+      }
+    });
+  }, [bridge, embedded?.pendingPrompt, embedded?.pendingPromptNonce, heldRef, open, sessionId, store]);
+
+  // Close session menu on outside click.
+  React.useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  // Close narrow-screen drawer on Escape.
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !menuOpen && typeof window !== 'undefined' && window.innerWidth <= 920) {
+        store.closeEmbeddedChat?.();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen, open, store]);
+
+  // Drag resize handlers.
+  React.useEffect(() => {
+    const onMove = (event: PointerEvent) => {
+      const drag = draggingRef.current;
+      if (!drag) return;
+      const next = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, drag.startWidth + (drag.startX - event.clientX)));
+      setWidth(next);
+    };
+    const onUp = () => {
+      if (!draggingRef.current) return;
+      draggingRef.current = null;
+      setWidth((current) => {
+        saveWidth(current);
+        return current;
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, []);
+
+  if (!open || snap.iamDenied) return null;
+
+  const canRenderNative = Boolean(
+    status !== 'recovery'
+    && status !== 'unavailable'
+    && bridge
+    && SessionProvider
+    && renderSlot
+    && heldRef
+    && heldRef.sessionId === sessionId,
+  );
+
+  const handleRecreateWorkspace = async () => {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      const nextWs = await store.recreateMailWorkspace?.();
+      if (!nextWs || nextWs.status !== 'ready' || !nextWs.workspaceId) {
+        store.announce('重新创建默认工作区失败，请稍后重试');
+        return;
+      }
+      store.announce(`已重新创建并绑定「${nextWs.title}」`);
+      if (bridge?.isAvailable()) {
+        const nextSid = await bridge.connectWorkspace(nextWs.workspaceId);
+        const cur = latestStateRef.current;
+        if (cur?.linkedMessageId && nextSid) {
+          void store.bindMessageSessionLink?.({
+            messageId: cur.linkedMessageId,
+            sessionId: nextSid,
+            workspaceId: nextWs.workspaceId,
+            subjectSnapshot: cur.linkedSubject || '',
+          });
+        }
+        store.setEmbeddedChatState?.({
+          open: true,
+          workspaceId: nextWs.workspaceId,
+          workspaceTitle: nextWs.title,
+          sessionId: nextSid,
+          status: 'ready',
+          error: null,
+        });
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleNewSession = async () => {
+    if (busyAction || !bridge || !workspaceId) return;
+    setBusyAction(true);
+    setMenuOpen(false);
+    try {
+      const nextSid = await bridge.createSession(workspaceId);
+      const linkedId = embedded?.linkedMessageId;
+      if (linkedId && nextSid) {
+        void store.bindMessageSessionLink?.({
+          messageId: linkedId,
+          sessionId: nextSid,
+          workspaceId,
+          subjectSnapshot: embedded?.linkedSubject || '',
+        });
+      }
+      store.setEmbeddedChatState?.({
+        open: true,
+        sessionId: nextSid,
+        resumed: false,
+        status: 'ready',
+        error: null,
+      });
+    } catch {
+      store.setEmbeddedChatState?.({
+        status: 'error',
+        error: '新建对话失败，请稍后重试。',
+      });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSelectSession = (nextSid: string) => {
+    setMenuOpen(false);
+    if (!nextSid || nextSid === sessionId) return;
+    store.setEmbeddedChatState?.({
+      open: true,
+      sessionId: nextSid,
+      resumed: true,
+      status: 'ready',
+      error: null,
+    });
+  };
+
+  const handleOpenInMain = () => {
+    if (!sessionId || !bridge) return;
+    const opened = bridge.openInMain(sessionId);
+    if (opened && embedded?.linkedMessageId) {
+      store.openRightPane?.({
+        mode: 'read',
+        messageId: embedded.linkedMessageId,
+        ...(embedded.linkedFolderId ? { folderId: embedded.linkedFolderId } : {}),
+      }, sessionId, { fallbackToMailPanel: false });
+    }
+    if (!opened) {
+      store.announce('无法在全屏对话中打开，请点击左侧栏工作区查看');
+    }
+  };
+
+  const handleStarterPrompt = (promptText: string) => {
+    if (!heldRef || !bridge) return;
+    const subjectLine = embedded?.linkedSubject ? `（关联邮件：《${embedded.linkedSubject}》）\n` : '';
+    void bridge.fillSessionDraft(heldRef, `${subjectLine}${promptText}`).then((outcome) => {
+      if (outcome !== 'draft') {
+        store.announce('当前会话尚未就绪，请稍后再试');
+      }
+    });
+  };
+
+  const handleWorkspaceSelected = async (nextWorkspaceId: string, adopt: (sid: string) => void) => {
+    if (!bridge) return;
+    const nextSid = await bridge.connectWorkspace(nextWorkspaceId);
+    if (!nextSid || nextSid === sessionId) return;
+    adopt(nextSid);
+    store.setEmbeddedChatState?.({
+      workspaceId: nextWorkspaceId,
+      sessionId: nextSid,
+      resumed: false,
+      status: 'ready',
+      error: null,
+    });
+  };
+
+  const canSwitchToActiveMessage = Boolean(
+    activeMessage
+    && activeMessage.spamState !== 'spam'
+    && activeMessage.id
+    && activeMessage.id !== embedded?.linkedMessageId,
+  );
+  const headline = embedded?.linkedSubject
+    ? `围绕「${embedded.linkedSubject}」开始对话`
+    : '围绕当前邮件开始对话';
+
+  return (
+    <>
+      <div
+        className="fmail-embedded-chat-scrim"
+        aria-hidden="true"
+        onClick={() => store.closeEmbeddedChat?.()}
+      />
+      <aside
+        className="fmail-embedded-chat-pane"
+        aria-label="小原伴读对话栏"
+        data-testid="fmail-embedded-chat-pane"
+        style={{ '--fmail-embedded-chat-width': `${width}px` } as React.CSSProperties}
+      >
+        <div
+          className="fmail-embedded-chat-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整小原对话栏宽度"
+          aria-valuemin={MIN_WIDTH}
+          aria-valuemax={MAX_WIDTH}
+          aria-valuenow={Math.round(width)}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            draggingRef.current = { startX: event.clientX, startWidth: width };
+            (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              setWidth((prev) => {
+                const next = Math.min(MAX_WIDTH, prev + 20);
+                saveWidth(next);
+                return next;
+              });
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              setWidth((prev) => {
+                const next = Math.max(MIN_WIDTH, prev - 20);
+                saveWidth(next);
+                return next;
+              });
+            }
+          }}
+        />
+
+        <header className="fmail-embedded-chat-header">
+          <div className="fmail-embedded-chat-title-group">
+            <span className="fmail-embedded-chat-brand">
+              <IconSparkles size={13} />
+              <span>小原</span>
+            </span>
+            <span className="fmail-embedded-chat-ws-pill" title={workspaceTitle}>
+              {workspaceTitle}
+            </span>
+            {status !== 'recovery' && status !== 'unavailable' ? (
+              <div className="fmail-embedded-chat-session-wrap" ref={menuRef}>
+                <button
+                  type="button"
+                  className="fmail-embedded-chat-session-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  data-testid="fmail-embedded-session-picker"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                >
+                  <span className="fmail-embedded-chat-session-label">{sessionLabel}</span>
+                  <IconChevronDown size={12} />
+                </button>
+                {menuOpen ? (
+                  <div className="fmail-embedded-chat-session-menu" role="menu">
+                    {sessions.length === 0 ? (
+                      <div className="fmail-embedded-chat-session-empty">暂无历史对话</div>
+                    ) : sessions.map((item) => (
+                      <button
+                        key={item.sessionId}
+                        type="button"
+                        role="menuitem"
+                        className="fmail-embedded-chat-session-item"
+                        data-active={item.sessionId === sessionId ? 'true' : 'false'}
+                        onClick={() => handleSelectSession(item.sessionId)}
+                      >
+                        <span className="fmail-embedded-chat-session-item-title">{item.title}</span>
+                        {item.running ? <span className="fmail-embedded-chat-running-dot" aria-label="进行中" /> : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="fmail-embedded-chat-actions">
+            {status !== 'recovery' && status !== 'unavailable' && workspaceId && bridge ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon fmail-btn-compact"
+                aria-label="新建对话"
+                title="新建对话"
+                disabled={busyAction}
+                data-testid="fmail-embedded-new-session"
+                onClick={() => void handleNewSession()}
+              >
+                <IconPlus size={13} />
+              </button>
+            ) : null}
+            {sessionId && bridge ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon fmail-btn-compact"
+                aria-label="全屏打开"
+                title="在完整对话页中打开"
+                data-testid="fmail-embedded-open-main"
+                onClick={handleOpenInMain}
+              >
+                <IconExternalLink size={13} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-icon fmail-btn-compact"
+              aria-label="收起小原对话栏"
+              title="收起"
+              data-testid="fmail-embedded-close"
+              onClick={() => store.closeEmbeddedChat?.()}
+            >
+              <IconX size={13} />
+            </button>
+          </div>
+        </header>
+
+        {embedded?.linkedMessageId ? (
+          <div className="fmail-embedded-chat-context" data-testid="fmail-embedded-context-bar">
+            <span className="fmail-embedded-chat-context-label" title={embedded.linkedSubject || ''}>
+              <IconMail size={12} />
+              <span>当前关联 · {embedded.linkedSubject || '关联邮件'}</span>
+            </span>
+            <div className="fmail-embedded-chat-context-actions">
+              {embedded.resumed ? <span className="fmail-embedded-chat-resumed-pill">已续聊</span> : null}
+              {canSwitchToActiveMessage && activeMessage ? (
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={() => store.updateEmbeddedLinkedContext?.({
+                    messageId: activeMessage.id,
+                    ...(activeMessage.folderId ? { folderId: activeMessage.folderId } : {}),
+                    subject: activeMessage.subject || '（无主题）',
+                    spamState: activeMessage.spamState,
+                  })}
+                >
+                  切换
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="fmail-inline-link"
+                onClick={() => store.clearEmbeddedLinkedContext?.()}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="fmail-embedded-chat-body">
+          {status === 'recovery' ? (
+            <div className="fmail-embedded-chat-recovery" role="status" data-testid="fmail-embedded-recovery-card">
+              <div className="fmail-embedded-chat-recovery-head">
+                <IconAlertTriangle size={15} />
+                <span>未检测到绑定的默认工作区</span>
+              </div>
+              <p className="fmail-embedded-chat-recovery-copy">
+                未检测到绑定的默认工作区「{workspaceTitle}」（可能已被你从侧栏移除），历史邮件不受影响。
+              </p>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="primary"
+                disabled={busyAction}
+                data-testid="fmail-embedded-recreate-btn"
+                onClick={() => void handleRecreateWorkspace()}
+              >
+                {busyAction ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
+              </button>
+            </div>
+          ) : status === 'error' ? (
+            <div className="fmail-embedded-chat-empty" role="alert">
+              <p>{embedded?.error || '对话加载失败，请稍后重试。'}</p>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                disabled={busyAction || !workspaceId || !bridge}
+                onClick={() => void handleNewSession()}
+              >
+                重试新建对话
+              </button>
+            </div>
+          ) : status === 'unavailable' || !bridge || !SessionProvider || !renderSlot ? (
+            <div className="fmail-embedded-chat-empty" role="status">
+              <p>当前环境暂不支持页内直接对话，你可以前往左侧栏「新对话」继续围绕邮件沟通。</p>
+            </div>
+          ) : status === 'loading' && !canRenderNative ? (
+            <div className="fmail-embedded-chat-empty" role="status">
+              <p>正在连接「{workspaceTitle}」对话…</p>
+            </div>
+          ) : canRenderNative && heldRef ? (
+            <>
+              {(currentSessionSummary?.blank || !currentSessionSummary) ? (
+                <div className="fmail-embedded-chat-starters" aria-label="快捷起始提示">
+                  {STARTER_PROMPTS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="fmail-embedded-chat-starter-pill"
+                      onClick={() => handleStarterPrompt(item.prompt)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="fmail-embedded-chat-slot-wrap">
+                <SessionProvider session={heldRef}>
+                  {renderSlot('forge.mail.embedded.conversation', {
+                    headline,
+                    onWorkspaceSelected: handleWorkspaceSelected,
+                  })}
+                </SessionProvider>
+              </div>
+              <div className="fmail-embedded-chat-foot-hint">
+                仅生成草稿建议，发信须由你确认
+              </div>
+            </>
+          ) : (
+            <div className="fmail-embedded-chat-empty" role="status">
+              <p>点击任意邮件上的「交给小原」或右上角「+」，即可在此直接展开对话。</p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}

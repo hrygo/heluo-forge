@@ -6,20 +6,21 @@
 
 ## 固定代码基线
 
-离线验证日期：2027-01-01；代码基线：`origin/main`（`220bacfdd`）叠加 PR #1478（`d2826ec8`，M1–M6 像素级审查修复与 2 份跨年测试夹具修复）及 Team A F1–F8 原生融合整改提交（SQLite `schema_version = 12`，共 31 张 `STRICT` 表）；仓库锁定 DSH 基线：`.dsh-version` `0.3.0-rc.2`；本机隔离验证宿主：`dsh 0.4.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」、页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约与 `scripts/changelog.mjs` `alpha` 基线预检修复；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `275/275` 通过（`0` 失败，`0` 跳过） | 含 F1–F8 专项回归及附件默认折叠/OOXML 下载修复回归（`host-coremail.test.mjs`、`local-attachment-store.test.mjs`、`ui-regressions.test.mjs`、`ui-phase3-parity.test.mjs`、`design-tokens.test.mjs`） |
-| 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、跨包高危扩展名漂移守卫与 M0-B 探针脚本 |
-| 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | `2 generated files match source`，TypeScript 零错误，验证 `@heluo/forge-ui` 调整零破坏 |
-| 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败 |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `289/289` 通过（`0` 失败，`0` 跳过，`5.59s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复及 F28–F30 专项回归（`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
+| 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 历史基线结果（PR #1478，覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、高危扩展名守卫与 M0-B 探针脚本） |
+| 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
+| 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | 历史基线结果（PR #1478，验证 `@heluo/forge-ui` 调整零破坏） |
+| 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 历史基线结果（PR #1478，消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败） |
 | 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
-| 前端生成物一致性与类型检查 | `pnpm run check:mail` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9728/9789` 通过（`0` 失败，`61` 跳过，`60.29s`） | 含 `docs: ok`（365 文件）、`repo: ok`（2971 跟踪文件）、`ui-registry: ok`（14 包）、`docs-lane guard: ok`（209 文档）、`skills: ok`（18 文件）、`bundles: 22 packed, 891 files`、`version: ok`、`changelog: ok`（碎片 `changelog.d/1311-mail-stitch-pixel-audit-ux-fixes.fixed.md`）；本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
+| 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
+| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9850/9866` 通过（`0` 失败，`16` 跳过，`102.58s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及碎片 `changelog.d/1311-mail-ws-embedded-chat.added.md`）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
@@ -65,6 +66,14 @@
 | `040B-Q1`：外层 CSP 响应头静态核验 | `services/forge-desktop/src/shell/window-controller.mjs` 与两版 `dsh-web-server` | `inspectAsarMailCompatibility` | 桌面壳启用 `sandbox: true, webSecurity: true`；两版 `dsh-web-server` 均未注入阻断 `sandbox=""` `srcdoc` iframe 的外层 CSP 响应头 | 本地侧参考无阻断；真实桌面宿主呈现仍待目视验收 |
 | `#1385`：17 项客户端槽位/关键 API 兼容扫描 | DSH `0.3.0-rc.2` → 参考版 `0.4.0-rc.2` `app.asar` | `inspectAsarMailCompatibility` | `17/17` 全部命中（`missingSlots: []`），覆盖 `sidebar.panellist`、`sidebar.panellist.trailing`、`settings.section`、`settings.section.icon`、`conversation.input.left`、`conversation.composer.dock`、`shell.overlay`、`sidebar.right.pane.tab`、`sidebar.right.pane.tab.title`、`sidebarRightTabs`、`tool.call.toolview`、`presentationMeta`、`conversation.chat.turnTail`、`uiConversation`、`requestDraftInitialization`、`captureInsertion`、`selectPanel` | 本机扫描与批准目标版本一致；待 `CORP-DSH-PLAN-052` / `#1385` 切换锁定基线至 `0.4.0-rc.2` 后完成全宿主回归 |
 
+## F28–F30 默认工作区「小原邮件WS」与页内原生嵌入式小原伴读栏（2027-01-01，离线验证）
+
+基于 `origin/alpha`（`.dsh-version = 0.4.0-rc.2`）实现，**真实桌面宿主 `conversation.content`（`variant: 'embedded'`）视觉与交互及真实企业 IAM/Coremail 实机联调仍待验**：
+
+- **默认工作区「小原邮件WS」**：默认目录 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`（符合仓库品牌词规范）；`apply()` 与 `GET /mail/v1/workspace` 遵循 P12 零写入/零建目录；`POST /mail/v1/workspace/ensure` 单飞惰性创建；侧栏用户改名实时保留；删除后状态持久化为 `deleted_by_user` 且不自动重建，仅经 `POST /mail/v1/workspace/recreate` 显式恢复；目录更新走 `workspaceRegistry.environments.setResources`；`open-directory` 忽略客户端路径；`PUT /mail/v1/briefing/schedule` 通过 `target.create.workspaceId` 绑定该工作区。
+- **页内原生嵌入式小原伴读对话栏**：`main` 声明会话级子槽位 `forge.mail.embedded.conversation` 并调用 `renderFactorySlot('conversation.content', { variant: 'embedded', ... })`；`embeddedChatBridge.retainSession()` 原样透传含 `.binding` 的原始 `SessionReference` 并以 `WeakSet` 保证幂等单次 `release()`；`MailMain` 卸载无条件复位 `embeddedHostProvidersReady = false`；IAM 登出即时释放引用并清空状态；`conversation.hero.workspace.mark` 严格限定于 `小原邮件WS` 绑定会话；`embeddedChatEnabled: false` 时回退 `uiWorkspace.openWorkspace(wsId)`；`openTabIn` 仅信任宿主权威 `TabId | undefined` 返回值。
+- **SQLite `v13` 迁移与设置页**：新增 `STRICT` 表 `mail_workspace_binding` 与 `mail_message_session`（及索引 `idx_mail_message_session_acct_updated`、`idx_mail_message_session_acct_sid`）并追加 `mail_settings.embedded_chat_enabled`，共 33 张 `STRICT` 表与 26 条索引，已纳入 `ACCOUNT_PURGE_ORDER`；`Settings.tsx` 新增「小原邮件默认工作区」卡片；`layout.css` 通过双主题、禁视口单位、无双边框、`corner-shape: round` 及 `@media (hover: hover)` 守卫。
+
 ## 未验项（真实企业环境与桌面宿主实机）
 
 | 验收项 | 关联编号 | 当前状态 | 解除判据 |
@@ -76,7 +85,7 @@
 | 本机流式下载、TRS 预检与原生文件动作实机验收 | `#1408` / `#1407` | 未测 | 重建含 `#1408` 与 `#1407` 的桌面安装包（`.app`/`.exe`），实测 `> 50 MB` 流式下载、TRS 跟跳、`open`/`reveal`/`save-as` 对话框及亮暗双模式附件 UI |
 | 目标桌面端 `FTS5` `trigram` 运行态与企业真实大邮箱检索耗时 | `040D-Q1` | 本机参考探针完成（脚本已入库）；企业实测待验 | 在真实企业大邮箱数据量级实测查询耗时 |
 | 本机附件缓存配额、内容 DLP 覆盖与病毒扫描接入要求 | `040D-Q2` | 待确认 | 安全合规组与平台组确认配额与扫描边界 |
-| 真实桌面宿主亮暗双主题、`tool.call.toolview` 7 类卡片、`turnTail` 引导卡与交接接缝目视核验 | `040E-Q1`、`040G-Q1` | 未测 | 在真实桌面宿主内完整重启后目视验收 9 类宿主槽位、浮层定位、S2 右侧停靠栏、`composer.dock` 与红绿灯避让 |
+| 真实桌面宿主亮暗双主题、`tool.call.toolview` 7 类卡片、`turnTail` 引导卡与交接接缝目视核验 | `040E-Q1`、`040G-Q1` | 未测 | 在真实桌面宿主内完整重启后目视验收 9 类宿主槽位、页内 `conversation.content`（`variant: 'embedded'`）伴读对话栏（含拖拽宽度、`<=920px` 抽屉、续聊、删除恢复卡片与 `小原邮件WS` 目录操作）、浮层定位、S2 右侧停靠栏、`composer.dock` 与红绿灯避让 |
 | 企业环境 `devopsWorkbench` / `giteeAdapter` 授权范围与限流 | `040E-Q2` | 未联调 | 联调确认最小授权与限流配额后，再评估开放 DOP 附件受控带入草稿 |
 | M0-B 宿主能力探针（定时调度、会话投递、桌面通知、后台 `ctx.llm`） | `040J-Q1/Q2`（联动 `#1385`） | F4 真实 `0.4.0-rc.2` `ctx.schedule` 适配与隔离活验已完成；锁定基线切换回归与 `040J-Q2` 待跟进 | 待 `CORP-DSH-PLAN-052` / `#1385` 切换 `.dsh-version` 至 `0.4.0-rc.2` 完成全宿主回归，并确认 `040J-Q2` 模型配额 |
 | 默认启用切换门禁（移出 `deploy/build.json` `disabledExtensions`） | `CORP-DSH-PLAN-051` A5 | 未启动 | 全部内置默认启用红线（`CORP-DSH-ARCH-011 §3` 开箱即用 + UI 零困扰）及上述实机验收闭环后，另开独立 PR 切换 |

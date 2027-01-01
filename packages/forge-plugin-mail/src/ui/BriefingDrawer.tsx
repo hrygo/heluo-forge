@@ -465,7 +465,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     }
     const text = summaryLines.join('\n');
     const firstAction = data.actions[0];
-    let outcome: 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
+    let outcome: 'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
     if (typeof store.handoffToSession === 'function' && firstAction?.messageId) {
       outcome = await store.handoffToSession({
         prompt: text,
@@ -479,14 +479,16 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     } else {
       outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
     }
-    const notice = outcome === 'session'
-      ? '已在新对话填入晨报摘要草稿（不自动发送）。'
-      : outcome === 'draft'
-        ? '已填入主对话输入框（不自动发送）。'
-        : outcome === 'clipboard'
-          ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
-          : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
-    setHandoffFeedback({ outcome: outcome === 'session' ? 'draft' : outcome, text, notice });
+    const notice = outcome === 'embedded'
+      ? '已在右侧小原对话填入晨报摘要草稿（不自动发送）。'
+      : outcome === 'session'
+        ? '已在新对话填入晨报摘要草稿（不自动发送）。'
+        : outcome === 'draft'
+          ? '已填入主对话输入框（不自动发送）。'
+          : outcome === 'clipboard'
+            ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
+            : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
+    setHandoffFeedback({ outcome: outcome === 'session' || outcome === 'embedded' ? 'draft' : outcome, text, notice });
     store.announce(notice);
   };
 

@@ -23,6 +23,7 @@
   --fmail-focus-rail: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
   --fmail-capacity-ok: var(--dsw-alias-state-business-primary);
   --fmail-capacity-warn: var(--dsw-alias-state-warn-primary);
+  --fmail-embedded-chat-width: 420px;
   --fmail-diff-add-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
   --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));

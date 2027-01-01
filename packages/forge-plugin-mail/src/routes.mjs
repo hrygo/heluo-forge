@@ -13,6 +13,7 @@ import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-a
 import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { isScheduleServiceAvailable } from './domain/briefing-schedule.mjs';
 import { resolveInternalDomains } from './domain/entities.mjs';
+import { createMailWorkspaceController, isWorkspaceRegistryAvailable } from './domain/mail-workspace.mjs';
 import { getSettings } from './domain/settings.mjs';
 import {
   CSRF_HEADER,
@@ -54,6 +55,8 @@ export function createMailApiHandler({
   getDevopsWorkbench = () => null,
   getGiteeAdapter = () => null,
   getSchedule = () => null,
+  getWorkspaceRegistry = () => null,
+  mailWorkspace = null,
   getMailConfig,
   getTransport,
   attachmentStore = null,
@@ -68,6 +71,7 @@ export function createMailApiHandler({
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
+  const effectiveMailWorkspace = mailWorkspace ?? createMailWorkspaceController({ db, getWorkspaceRegistry, clock });
   const effectiveAttachmentStore = attachmentStore ?? createAttachmentStore({
     db,
     getTransport,
@@ -202,6 +206,7 @@ export function createMailApiHandler({
             supportsNativeFileActions: Boolean(caps?.supportsNativeFileActions),
             supportsRecall: bound && Boolean(caps?.supportsRecall),
             supportsScheduledBriefing: bound && isScheduleServiceAvailable(getSchedule?.()),
+            supportsMailWorkspace: bound && isWorkspaceRegistryAvailable(getWorkspaceRegistry?.()),
           },
           settings,
           effectiveInternalDomains,
@@ -246,6 +251,7 @@ export function createMailApiHandler({
         transport: effectiveTransport, localOnly, networkOffline: reachabilityMonitor?.getCached?.()?.reachable === false,
         attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
         getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter, getSchedule,
+        mailWorkspace: effectiveMailWorkspace,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),
         ...(remoteImageLookup ? { remoteImageLookup } : {}),
         clock,

@@ -170,6 +170,9 @@ function projectTask(raw) {
     targetSessionId: typeof raw.target?.sessionId === 'string'
       ? raw.target.sessionId
       : (lastDelivery?.targetSessionId ?? null),
+    workspaceId: typeof raw.target?.create?.workspaceId === 'string'
+      ? raw.target.create.workspaceId
+      : null,
     updatedAt: raw.updatedAt ?? null,
     lastDelivery,
     lastDeliveredAt: lastDelivery?.deliveredAt ?? null,
@@ -268,12 +271,13 @@ export async function getBriefingScheduleState({ schedule, db = null, accountId,
   }
 }
 
-export async function upsertBriefingSchedule({ schedule, db, accountId, input, clock = () => Date.now() }) {
+export async function upsertBriefingSchedule({ schedule, db, accountId, input, workspaceId = null, clock = () => Date.now() }) {
   assertAvailable(schedule);
   const normalized = normalizeScheduleInput(input);
   const timing = buildTiming(normalized);
   const nowIso = toIsoUtc(clock());
   const expectedTitle = scheduleTagForAccount(accountId);
+  const targetWorkspaceId = typeof workspaceId === 'string' && workspaceId.trim() ? workspaceId.trim() : null;
   try {
     const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
     let saved;
@@ -282,7 +286,9 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, c
         title: expectedTitle,
         prompt: MAIL_BRIEFING_SCHEDULE_PROMPT,
         timing,
-        target: { kind: 'new_once' },
+        target: targetWorkspaceId
+          ? { kind: 'new_once', create: { workspaceId: targetWorkspaceId } }
+          : { kind: 'new_once' },
       });
       if (saved?.code) {
         throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-create-failed' } });

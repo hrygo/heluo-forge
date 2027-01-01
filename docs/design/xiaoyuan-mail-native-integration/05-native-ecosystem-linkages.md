@@ -6,17 +6,17 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040E |
 | 文档名称 | 模块 5：企业生态联动、发件人域名提示与主对话交接（Stage 3） |
-| 版本 | V1.0.2 |
+| 版本 | V1.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示与主对话草稿交接已在 `origin/main` 完成离线实现、单测与本地模拟双主题预览；目标桌面宿主 `conversation.input` 实机核验（`040E-Q1`）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
-| 模块状态 | 离线实现、单测与本地模拟双主题预览通过（企业实机与桌面宿主待验） |
+| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」与页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）已完成离线实现与单测；目标桌面宿主实机核验（`040E-Q1`）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
+| 模块状态 | 离线实现与单测通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DOP 工作台详设](../plugins/forge-devops-workbench.md)（`CORP-DSH-DESIGN-028`）、[Gitee 插件详设](../plugins/forge-gitee.md)（`CORP-DSH-DESIGN-010`）、[专家智能体插件详设](../plugins/forge-experts.md)（`CORP-DSH-DESIGN-023`）与[IAM 插件详设](../plugins/forge-iam.md)（`CORP-DSH-DESIGN-002`）。
 
@@ -26,8 +26,8 @@
 
 本模块为小原邮件阅读与对话协同提供可选的企业生态只读联动（DOP/Gitee）、本地域名范围提示及受控的 DSH 主对话草稿交接：
 
-1. **已离线实现并单测覆盖**：`src/domain/entities.mjs`、`src/domain/context-egress.mjs`、`src/routes/workbench-routes.mjs`（实体货架与只读联动路由）、`src/index.mjs`（`ctx.inject(['devopsWorkbench'])` 与 `ctx.inject(['giteeAdapter'])` 可选注入）、`src/client.ts`（`handoffToChatDraft`、`sidebar.right.pane.tab`、`conversation.composer.dock`、`openPeerPanel`）以及相关 UI 组件均已完成离线实现与单测。
-2. **待目标桌面宿主核验（`040E-Q1`）**：锁定 `.dsh-version` 的真实桌面宿主下 `conversation.input` 公开草稿写入接口形状、活动会话探测与剪贴板兜底行为尚待实机验证。
+1. **已离线实现并单测覆盖**：`src/domain/entities.mjs`、`src/domain/context-egress.mjs`、`src/domain/mail-workspace.mjs`、`src/routes/workspace-routes.mjs`、`src/routes/workbench-routes.mjs`（实体货架、只读联动、默认工作区与邮件—会话续聊路由）、`src/index.mjs`（独立 `ctx.inject(['devopsWorkbench'])`、`ctx.inject(['giteeAdapter'])` 与 `ctx.inject(['workspaceRegistry'])` 可选注入，符合 P12 启动零阻塞）、`src/client.ts`（页内嵌入式对话槽位 `forge.mail.embedded.conversation`、`conversation.hero.workspace.mark`、`handoffToSession`、`handoffToChatDraft`、`sidebar.right.pane.tab`、`conversation.composer.dock`、`openPeerPanel` 及权威 `TabId | undefined` 的 `openTabIn` 契约）以及 `MailEmbeddedChatPane.tsx` 等 UI 组件均已完成离线实现与单测。
+2. **待目标桌面宿主核验（`040E-Q1`）**：锁定 `.dsh-version` 的真实桌面宿主下 `conversation.input` 公开草稿写入接口形状、`conversation.content`（`variant: 'embedded'`）内嵌伴读栏视觉与交互、活动会话探测与剪贴板兜底行为尚待实机验证。
 3. **待企业环境核验（`040E-Q2`）**：目标企业部署中 `devopsWorkbench` 与 `giteeAdapter` 的最小授权范围、只读限流配额及可选 DOP 附件受控带入草稿的权限边界尚待联合确认；DOP 附件受控复制在完成 `040E-Q2` 核验前保持未开放。
 
 ### 1.2 核心架构边界
@@ -65,10 +65,21 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
 ### 3.3 原生 AI 协助与 DSH 主对话交接
 
 - **专家委派边界**：当前不内置云端专家选择器或 `@experts` 自动委派；专家路由由 DSH 主对话自身按宿主策略承担。
-- **受控主对话草稿交接（`src/client.ts` `handoffToChatDraft`）**：用户显式点击「交给小原」或对话交接按钮时，按以下顺序写入当前活动会话草稿：
-  1. 优先通过已挂载输入动作面或 `conversation.input` 公开接口（`setDraft` / `insertText` / `requestDraftInitialization({ prompt, whenDraftExists: 'append' })`）追加写入当前活动会话，**严禁调用 `.submit()`、`requestSubmit()` 或 `send()`**，不新建会话、不自动发送。
-  2. 目标接缝不可用或无活动会话时，回退至 `navigator.clipboard.writeText(...)` 并提示用户；均不可用时返回 `'unavailable'`。
-- **宿主停靠面联动**：配合 `sidebar.right.pane.tab`（右侧停靠栏，仅在面板挂载且服务就绪时注册）与 `conversation.composer.dock`（输入框上方停靠条）实现主对话与邮件面板间的无缝往返，零跨面板私有状态依赖。
+- **默认工作区「小原邮件WS」与目录绑定（`src/domain/mail-workspace.mjs`、`src/routes/workspace-routes.mjs`）**：
+  - 默认工作区标题为 `小原邮件WS`，默认目录为 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`（不自动复制原始邮件附件到工作目录）。
+  - 遵循 P12：`apply()` 与 `GET /mail/v1/workspace` 严格零写入、零建目录；仅在用户显式唤起对话、设置操作或绑定定时晨报时经 `POST /mail/v1/workspace/ensure` 惰性创建，并按账号做单飞串行化。
+  - 用户在宿主侧栏自由改名时实时读取并保留用户名称；用户在侧栏删除绑定工作区后状态持久化为 `deleted_by_user`，**绝不自动重建**，仅在嵌入式伴读栏或设置页展示恢复卡片，经 `POST /mail/v1/workspace/recreate` 显式重建绑定。
+  - 目录更改经宿主 `workspaceRegistry.environments.setResources` 更新（`POST /mail/v1/workspace/directory`）；`POST /mail/v1/workspace/open-directory` 仅打开服务端绑定目录并忽略客户端传入路径，定时晨报 `PUT /mail/v1/briefing/schedule` 通过 `target: { kind: 'new_once', create: { workspaceId } }` 绑定到该工作区。
+- **页内原生嵌入式小原伴读栏（`MailEmbeddedChatPane.tsx`、`src/client.ts`）**：
+  - `main` 槽位声明会话级子槽位 `forge.mail.embedded.conversation`（`{ kind: 'single', scope: 'session' }`），使用宿主 `renderFactorySlot('conversation.content', { variant: 'embedded', ... })` 在邮件工作台内直接渲染原生对话；`>920px` 为可拖拽侧栏（`340px–560px`），`<=920px` 为抽屉，支持会话切换、`+ 新建对话`、`↗ 全屏打开`（`uiWorkspace.openSession`）与 `✕ 收起`。
+  - `embeddedChatBridge.retainSession()` **原样透传** `sessions.retain(sessionId, { source: 'forgeMail' })` 返回的原始 `SessionReference` 对象（严禁浅拷贝或包装丢弃 `.binding`），并通过 `WeakSet` 保证 `release()` 幂等单次执行；IAM 登出、切换账号或卸载组件时立即释放引用并清空状态。
+  - `conversation.hero.workspace.mark` 图标严格限定于 `小原邮件WS` 绑定会话；其余工作区返回 `null`。
+  - 在设置页关闭 `embeddedChatEnabled` 或宿主页内能力不可用时，`handoffToSession` 回退到在「小原邮件WS」中经 `uiWorkspace.openWorkspace` 打开会话。
+- **同邮件续聊与主对话草稿交接（`src/client.ts` `handoffToSession` / `handoffToChatDraft`）**：
+  - 仅 `spam_state === 'clean'` 的邮件允许通过 `mail_message_session`（`/mail/v1/workspace/sessions`）关联最近会话并自动续聊（`resumed: true`）；显式传入 `forceNewSession: true` 时调用 `sessions.create({ workspaceId })` 新建会话。
+  - 草稿写入优先通过已挂载输入动作面或 `conversation.input` 公开接口（`setDraft` / `insertText` / `requestDraftInitialization({ prompt, whenDraftExists: 'append' })`）追加写入，**严禁调用 `.submit()`、`requestSubmit()` 或 `send()`**，提示语明确「仅生成草稿建议，发信须由你确认」。
+  - 目标接缝不可用或无活动会话时，回退至 `navigator.clipboard.writeText(...)` 并提示用户；均不可用时返回 `'unavailable'`。
+- **宿主停靠面与右栏契约**：配合 `sidebar.right.pane.tab`（右侧停靠栏，仅在面板挂载且服务就绪时注册）与 `conversation.composer.dock`（输入框上方停靠条）实现主对话与邮件面板间的往返；`openTabIn` 严格按宿主权威返回值 `TabId | undefined` 判定成功与否。
 - **出口安全门禁（`src/domain/context-egress.mjs`）**：离开邮件插件前往模型上下文或主对话草稿的文本统一经 `evaluateContextEgress` 处理：强制 `spam_state === 'clean'`、剥离 Unicode Bidi 控制字符、限定 `CONTEXT_EGRESS_MAX_UTF16 = 16384` UTF-16 代码单元（保护代理对边界并显式返回 `truncated`），并调用 `evaluateDraftDlp`（`ctx.policy.scanContent` fail-closed）；规则不可用返 `SAFETY_UNAVAILABLE`，命中阻断返 `DLP_BLOCKED`，命中确认返 `DLP_CONFIRM_REQUIRED`。
 
 ### 3.4 IAM 准入与发件人域名范围提示

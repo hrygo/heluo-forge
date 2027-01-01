@@ -80,6 +80,7 @@ import {
   safeDecodeParam,
   writeJson,
 } from './helpers.mjs';
+import { handleWorkspaceRoutes } from './workspace-routes.mjs';
 
 export async function handleWorkbenchRoutes({
   req,
@@ -99,8 +100,13 @@ export async function handleWorkbenchRoutes({
   getDevopsWorkbench,
   getGiteeAdapter,
   getSchedule = () => null,
+  mailWorkspace = null,
   clock,
 }) {
+  if (await handleWorkspaceRoutes({ req, res, method, pathname, rawUrl, accountId, mailWorkspace })) {
+    return true;
+  }
+
   // Priority rules
   if (method === 'GET' && pathname === '/priority-rules') {
     const hitMap = countRuleHits(db, accountId);
@@ -245,7 +251,28 @@ export async function handleWorkbenchRoutes({
   if (method === 'PUT' && pathname === '/briefing/schedule') {
     const body = await readJsonBody(req);
     assertOnlyKeys(body, new Set(['kind', 'time', 'weekdays', 'active', 'timeZone']));
-    writeJson(res, 200, await upsertBriefingSchedule({ schedule: getSchedule?.(), db, accountId, input: body, clock }));
+    let targetWorkspaceId = null;
+    if (mailWorkspace) {
+      try {
+        let wsStatus = await mailWorkspace.getWorkspaceStatus({ accountId, autoCreate: false });
+        if (wsStatus.status === 'uninitialized') {
+          wsStatus = await mailWorkspace.getWorkspaceStatus({ accountId, autoCreate: true });
+        }
+        if (wsStatus.status === 'ready' && wsStatus.workspaceId) {
+          targetWorkspaceId = wsStatus.workspaceId;
+        }
+      } catch {
+        targetWorkspaceId = null;
+      }
+    }
+    writeJson(res, 200, await upsertBriefingSchedule({
+      schedule: getSchedule?.(),
+      db,
+      accountId,
+      input: body,
+      workspaceId: targetWorkspaceId,
+      clock,
+    }));
     return true;
   }
   if (method === 'POST' && pathname === '/briefing/schedule/run') {

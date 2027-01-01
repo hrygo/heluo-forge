@@ -6,17 +6,17 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040I |
 | 文档名称 | 模块 9：全阶段统一 SQLite 数据架构与增量演进规划 |
-| 版本 | V0.7.0 |
+| 版本 | V0.8.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 `schema_version = 9`（29 张 `STRICT` 表 + 23 条索引 + 可选 FTS5 trigram），Stage 1 基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
-| 模块状态 | 离线实现与单测通过（v1→v9 迁移已验证；企业实机待验） |
+| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 `schema_version = 13`（33 张 `STRICT` 表 + 26 条索引 + 可选 FTS5 trigram），Stage 1 基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
+| 模块状态 | 离线实现与单测通过（v1→v13 迁移已验证；企业实机待验） |
 
 > **编制依据**：[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`），以及上游 Zy-Mail `v2.0.11`（`src/db/schema-v2.sql`，实测 48 张表）盘点。
 
@@ -202,7 +202,7 @@ CREATE INDEX idx_mail_rules_ordinal ON mail_priority_rule(account_id, enabled, o
 
 ## 6. Stage 4 增量表（发后撤回确认与模板库）
 
-Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`schema_version = 9`，共 29 张 `STRICT` 表 + 23 条索引 + 可选 `FTS5` trigram）通过前向幂等迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9` 演进：
+Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引 + 可选 `FTS5` trigram）通过前向幂等迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9 → v10 → v11 → v12 → v13` 演进：
 
 - **`v5`**：新增发后撤回与模板库表（下文规划蓝图为 `mail_recall_confirmation` / `mail_template`，当前实装表名为 `mail_recall_request` / `mail_template`）。
 - **`v6`（增量 4 列）**：不新增表，仅按 `PRAGMA table_info(...)` 幂等追加：
@@ -216,9 +216,16 @@ Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`sche
 - **`v8`（本机受控附件缓存与自动缓存阈值）**：
   - 按 `PRAGMA table_info('mail_settings')` 幂等追加 `mail_settings.auto_download_max_bytes`：`INTEGER NOT NULL DEFAULT 52428800 CHECK(auto_download_max_bytes >= 0 AND auto_download_max_bytes <= 2147483648)`（默认 `50 MB`，`0` 表示仅点击按需下载）；
   - 新增 `mail_attachment_cache` `STRICT` 元数据表（复合外键引用 `(account_id, message_id)`，状态枚举 `pending | downloading | ready | failed`，核心列含 `kind`、`file_name`、`declared_mime`、`declared_size`、`rel_path`、`sha256`、`sniffed_mime`、`byte_size`、`received_bytes`、`error_code`、`last_access_at`、`created_at`、`updated_at`），并建索引 `idx_mail_att_cache_acct_status` 与 `idx_mail_att_cache_acct_lru` 支持低优队列调度与 `2 GB` 单账号 LRU 淘汰。
-- **`v9`（当前实装，云端已删除持久化与未缓存正文部分索引）**：
+- **`v9`（云端已删除持久化与未缓存正文部分索引）**：
   - 按 `PRAGMA table_info('mail_message')` 幂等追加 `mail_message.remote_deleted_at TEXT`（固定宽度 ISO-8601 UTC，标记云端已删除或移动且未恢复的邮件，重启后不丢失，并保护其本机孤儿附件免受 `2 GB` LRU 自动淘汰与常规缓存清理误删）；
   - 新增部分索引 `idx_mail_message_unhydrated`（覆盖 `spam_state = 'clean' AND body_html_sanitized IS NULL AND body_text IS NULL AND remote_deleted_at IS NULL AND server_mid != ''`），支撑后台渐进式正文缓存按 `received_at DESC, message_id ASC` 高效推进。
+- **`v10`（知识卡片修订历史）**：新增 `STRICT` 表 `mail_knowledge_revision`（记录知识卡片各版本快照并幂等回填存量行）。
+- **`v11`（待办清单子步骤）**：按 `PRAGMA table_info('mail_todo')` 幂等追加 `mail_todo.substeps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(substeps_json) = 1)`。
+- **`v12`（定时晨报任务绑定）**：新增 `STRICT` 表 `mail_daily_schedule`（主键 `account_id`，持久化宿主调度器 `schedule_id`、`title`、`prompt`）。
+- **`v13`（当前实装，默认工作区绑定、同邮件续聊与页内对话开关）**：
+  - 新增 `STRICT` 表 `mail_workspace_binding`（`account_id` 主键、`workspace_id`、`default_directory`、`state CHECK(state IN ('bound', 'deleted_by_user'))`、`created_at`、`updated_at`）；
+  - 新增 `STRICT` 表 `mail_message_session`（主键 `(account_id, message_id)`、`session_id`、`workspace_id`、`subject_snapshot`、`updated_at`，及索引 `idx_mail_message_session_acct_updated`、`idx_mail_message_session_acct_sid`）；
+  - 按 `PRAGMA table_info('mail_settings')` 幂等追加 `mail_settings.embedded_chat_enabled INTEGER NOT NULL DEFAULT 1 CHECK(embedded_chat_enabled IN (0, 1))`。
 
 ```sql
 CREATE TABLE mail_recall_confirmation (
@@ -251,13 +258,13 @@ CREATE TABLE mail_template (
 
 - **短事务边界**：所有写入使用 `BEGIN IMMEDIATE ... COMMIT` 包裹，严禁在事务内等待网络、模型或用户交互。
 - **乐观锁冲突（`409`）**：`mail_draft.revision`、`mail_triage.version`、`mail_todo.version`、`mail_knowledge_card.version`、`mail_priority_rule.revision`、`mail_template.version` 更新必须带 `WHERE ... AND version/revision = ?`。
-- **逆拓扑清理序（用户显式清除账号数据时）**：按 Stage 4 → Stage 3 → Stage 2 → Stage 1 子表到父表逆序删除：`mail_recall_confirmation` / `mail_template` → `mail_priority_history_receipt` / `mail_priority_rule` / `mail_knowledge_card` / `mail_todo` / `mail_message_fts` / `mail_triage` / `mail_draft_attachment` / `mail_attachment_cache` / `mail_attachment` / `mail_sync_failure` → `mail_daily_report_email` / `mail_daily_report` / `mail_daily_schedule` → Stage 1 子表 → `account_binding`；并在事务提交后经清理钩子删除对应 `<profileDir>/mail-attachments/acc_<accountHash>/` 磁盘目录。
+- **逆拓扑清理序（用户显式清除账号数据时）**：以 `ACCOUNT_PURGE_ORDER` 为唯一真源，按子表到父表逆序删除：`mail_message_session` → `mail_workspace_binding` → `mail_recall_request` / `mail_template` → `mail_commitment_receipt` / `mail_commitment` → `mail_daily_report_email` / `mail_daily_report` / `mail_daily_schedule` → `mail_triage` / `mail_todo` / `mail_knowledge_revision` / `mail_knowledge_card` / `mail_priority_rule` / `mail_priority_history_receipt` → Stage 1 子表 → `account_binding`（审计表 `mail_audit_event` 独立保留）；并在事务提交后经清理钩子删除对应 `<profileDir>/mail-attachments/acc_<accountHash>/` 磁盘目录。
 
 ## 8. 验收矩阵与待确认表
 
 | 门禁 ID | 阶段 | 可判定断言 |
 | --- | --- | --- |
-| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9` 幂等且高版本库拒绝启动 |
+| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9 → v10 → v11 → v12 → v13` 幂等且高版本库拒绝启动 |
 | `M9-02` | Stage 1–4 | 跨 `account_id` 复合外键阻断与查询零串号；软解绑与逆拓扑清理无外键死锁 |
 | `M9-03` | Stage 3 | `spam_state IN ('spam', 'unknown')` 邮件写入后 `mail_message_fts` 命中为 `0`；状态变为非 `clean` 时同事务清理索引 |
 | `M9-04` | Stage 3–4 | 乐观锁旧 `version`/`revision` 返回 `409`；`mail_audit_event` 全链路零正文、零主题、零凭据 |

@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -67,8 +67,15 @@ export const STAGE12_TABLES = Object.freeze([
   'mail_daily_schedule',
 ]);
 
+export const STAGE13_TABLES = Object.freeze([
+  'mail_workspace_binding',
+  'mail_message_session',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_message_session',
+  'mail_workspace_binding',
   'mail_recall_request',
   'mail_template',
   'mail_commitment_receipt',
@@ -790,6 +797,49 @@ CREATE TABLE IF NOT EXISTS mail_daily_schedule (
  */
 export function migrateV11ToV12(db) {
   db.exec(SCHEMA_V12_DDL);
+}
+
+export const SCHEMA_V13_DDL = `
+CREATE TABLE IF NOT EXISTS mail_workspace_binding (
+  account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  workspace_id TEXT,
+  default_directory TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('bound', 'deleted_by_user')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_message_session (
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  subject_snapshot TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, message_id),
+  FOREIGN KEY(account_id) REFERENCES account_binding(account_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_message_session_acct_updated
+  ON mail_message_session(account_id, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_mail_message_session_acct_sid
+  ON mail_message_session(account_id, session_id);
+`;
+
+/**
+ * Forward idempotent migration v12 -> v13: adds `mail_workspace_binding` and
+ * `mail_message_session` STRICT tables for default workspace binding and
+ * email-to-session continuation, plus `mail_settings.embedded_chat_enabled`.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV12ToV13(db) {
+  db.exec(SCHEMA_V13_DDL);
+  const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
+  if (!settingsCols.has('embedded_chat_enabled')) {
+    db.exec('ALTER TABLE mail_settings ADD COLUMN embedded_chat_enabled INTEGER NOT NULL DEFAULT 1 CHECK(embedded_chat_enabled IN (0, 1))');
+  }
 }
 
 /**

@@ -1003,7 +1003,11 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                               spamState: 'clean',
                               guidanceText: '已将知识卡片关联上下文填入对话草稿 · 请确认后发送',
                               mode: 'read',
-                            }).then(() => store.announce('已将知识卡片交给小原草稿'));
+                            }).then((outcome) => store.announce(
+                              outcome === 'embedded'
+                                ? '已在右侧小原对话填入知识卡片草稿'
+                                : '已将知识卡片交给小原草稿',
+                            ));
                           } else {
                             void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片交给小原草稿'));
                           }

@@ -34,6 +34,7 @@ export interface BootstrapSnapshot {
     supportsNativeFileActions?: boolean;
     supportsRecall?: boolean;
     supportsScheduledBriefing?: boolean;
+    supportsMailWorkspace?: boolean;
   };
   settings: MailSettings | null;
   effectiveInternalDomains?: string[];
@@ -160,6 +161,7 @@ export interface MailSettings {
   signatureText?: string;
   internalDomains?: string[];
   trustedImageSenders?: string[];
+  embeddedChatEnabled?: boolean;
   updatedAt: string | null;
 }
 
@@ -698,6 +700,75 @@ export interface MailHandoffPayload {
   spamState?: 'clean' | 'spam' | 'unknown';
   guidanceText?: string;
   mode?: 'read' | 'reply';
+  forceNewSession?: boolean;
+  source?: string;
+}
+
+export type MailWorkspaceBindingState = 'ready' | 'uninitialized' | 'deleted_by_user' | 'unavailable';
+
+export interface MailWorkspaceStatus {
+  supported: boolean;
+  status: MailWorkspaceBindingState;
+  workspaceId: string | null;
+  previousWorkspaceId?: string | null;
+  environmentId?: string | null;
+  title: string;
+  directory: string;
+  displayDirectory: string;
+  defaultDirectory: string;
+  directoryAvailable: boolean;
+}
+
+export interface MailWorkspaceSessionSummary {
+  sessionId: string;
+  title: string;
+  blank: boolean;
+  updatedAt?: string | null;
+  running?: boolean;
+}
+
+export interface MailMessageSessionLink {
+  messageId: string;
+  sessionId: string;
+  workspaceId: string;
+  subjectSnapshot: string;
+  updatedAt: string;
+}
+
+export interface MailSessionReference {
+  sessionId: string;
+  ready?: Promise<unknown>;
+  release: () => void;
+  [key: string]: unknown;
+}
+
+export interface MailEmbeddedChatState {
+  open: boolean;
+  sessionId: string | null;
+  workspaceId: string | null;
+  workspaceTitle: string;
+  linkedMessageId: string | null;
+  linkedFolderId: string | null;
+  linkedSubject: string | null;
+  pendingPrompt: string | null;
+  pendingPromptNonce: number;
+  resumed: boolean;
+  status: 'idle' | 'loading' | 'ready' | 'recovery' | 'unavailable' | 'error';
+  error: string | null;
+}
+
+export interface MailEmbeddedChatBridge {
+  isAvailable(): boolean;
+  retainSession(sessionId: string): MailSessionReference;
+  releaseActiveSession(target?: MailSessionReference | null): void;
+  connectWorkspace(workspaceId: string): Promise<string>;
+  createSession(workspaceId: string): Promise<string>;
+  openInMain(sessionId: string): boolean;
+  editWorkspace(workspaceId: string): boolean;
+  listWorkspaceSessions(workspaceId: string): MailWorkspaceSessionSummary[];
+  getWorkspaceMeta(workspaceId: string): { title: string; directory: string | null } | null;
+  subscribeWorkspaceSessions(listener: () => void): () => void;
+  fillSessionDraft(reference: MailSessionReference, prompt: string): Promise<'draft' | 'unavailable'>;
 }
 
 export type MailMessageMenuActionId =
@@ -758,6 +829,8 @@ export interface MailStoreSnapshot {
   rightPaneOpenBySession?: Record<string, boolean>;
   chatSendCard?: ChatSendCardState | null;
   chatSendCardBySession?: Record<string, ChatSendCardState>;
+  mailWorkspace?: MailWorkspaceStatus | null;
+  embeddedChat?: MailEmbeddedChatState;
 }
 
 /**
@@ -846,7 +919,24 @@ export interface MailSharedStore {
   setInputDockMounted?(mounted: boolean): void;
   setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
-  handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  handoffToSession?(payload: MailHandoffPayload): Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  refreshMailWorkspace?(): Promise<MailWorkspaceStatus | null>;
+  ensureMailWorkspace?(): Promise<MailWorkspaceStatus | null>;
+  recreateMailWorkspace?(): Promise<MailWorkspaceStatus | null>;
+  openMailWorkspaceDirectory?(): Promise<boolean>;
+  editMailWorkspaceProject?(workspaceId?: string | null): boolean;
+  getMessageSessionLink?(messageId: string): Promise<MailMessageSessionLink | null>;
+  bindMessageSessionLink?(input: {
+    messageId: string;
+    sessionId: string;
+    workspaceId: string;
+    subjectSnapshot?: string;
+  }): Promise<MailMessageSessionLink | null>;
+  setEmbeddedChatOpen?(open: boolean): void;
+  setEmbeddedChatState?(patch: Partial<MailEmbeddedChatState>): void;
+  closeEmbeddedChat?(): void;
+  updateEmbeddedLinkedContext?(ctx: MailLinkedContext | null): void;
+  clearEmbeddedLinkedContext?(): void;
   claimSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   resolveAssistantTurnText?(

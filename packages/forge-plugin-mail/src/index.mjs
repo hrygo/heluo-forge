@@ -14,6 +14,7 @@ import { validateEnterpriseConfig } from './config.mjs';
 import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { createBodyPrefetcher } from './domain/body-prefetch.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
+import { createMailWorkspaceController } from './domain/mail-workspace.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
 import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
 import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
@@ -74,6 +75,7 @@ export function apply(ctx, rawConfig = {}) {
   let devopsWorkbenchRef = rawConfig?.devopsWorkbench ?? pickService(ctx, 'devopsWorkbench');
   let giteeAdapterRef = rawConfig?.giteeAdapter ?? pickService(ctx, 'giteeAdapter');
   let scheduleRef = rawConfig?.schedule ?? pickService(ctx, 'schedule');
+  let workspaceRegistryRef = rawConfig?.workspaceRegistry ?? pickService(ctx, 'workspaceRegistry');
   let ipcClient = null;
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
@@ -432,6 +434,15 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
+    ctx.inject(['workspaceRegistry'], (scope) => {
+      const svc = scope?.workspaceRegistry ?? pickService(scope, 'workspaceRegistry');
+      if (svc) workspaceRegistryRef = svc;
+      return () => {
+        if (workspaceRegistryRef === svc && !rawConfig?.workspaceRegistry) {
+          workspaceRegistryRef = null;
+        }
+      };
+    });
   } else if (iamRef) {
     iamWatchDisposer = startIamWatch(iamRef);
   }
@@ -453,6 +464,17 @@ export function apply(ctx, rawConfig = {}) {
     return { detected: true, pluginId };
   };
 
+  const mailWorkspace = createMailWorkspaceController({
+    db,
+    getWorkspaceRegistry: () => workspaceRegistryRef,
+    ...(typeof rawConfig?.resolveDocumentsDir === 'function' ? { resolveDocumentsDir: rawConfig.resolveDocumentsDir } : {}),
+    ...(typeof rawConfig?.homeDir === 'string' ? { homeDir: rawConfig.homeDir } : {}),
+    ...(typeof rawConfig?.platform === 'string' ? { platform: rawConfig.platform } : {}),
+    ...(rawConfig?.mailWorkspaceFsOps ? { fsOps: rawConfig.mailWorkspaceFsOps } : {}),
+    ...(typeof rawConfig?.openWorkspaceDirectory === 'function' ? { openDirectory: rawConfig.openWorkspaceDirectory } : {}),
+    clock,
+  });
+
   const handler = createMailApiHandler({
     db,
     getIam: () => iamRef,
@@ -460,6 +482,8 @@ export function apply(ctx, rawConfig = {}) {
     getDevopsWorkbench: () => devopsWorkbenchRef,
     getGiteeAdapter: () => giteeAdapterRef,
     getSchedule: () => scheduleRef,
+    getWorkspaceRegistry: () => workspaceRegistryRef,
+    mailWorkspace,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     attachmentStore,

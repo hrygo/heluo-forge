@@ -588,16 +588,18 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         })
         : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
       setActionNote(
-        outcome === 'session'
-          ? '已在新对话填入脱敏草稿（仅草稿，不自动发送）'
-          : outcome === 'draft'
-            ? '已将脱敏文本填入对话草稿（仅草稿，不自动发送）'
-            : outcome === 'clipboard'
-              ? '已复制脱敏交接稿到剪贴板，可前往主对话粘贴'
-              : '当前未能直接填入对话，请复制下方脱敏文本后前往主对话粘贴',
+        outcome === 'embedded'
+          ? '已在右侧小原对话填入脱敏草稿（仅草稿，不自动发送）'
+          : outcome === 'session'
+            ? '已在新对话填入脱敏草稿（仅草稿，不自动发送）'
+            : outcome === 'draft'
+              ? '已将脱敏文本填入对话草稿（仅草稿，不自动发送）'
+              : outcome === 'clipboard'
+                ? '已复制脱敏交接稿到剪贴板，可前往主对话粘贴'
+                : '当前未能直接填入对话，请复制下方脱敏文本后前往主对话粘贴',
       );
-      if (outcome !== 'draft' && outcome !== 'session') setHandoffDraftText(res.data.prompt);
-      if ((outcome === 'draft' || outcome === 'session') && !pinned) store.setQuickOverlayOpen?.(false);
+      if (outcome !== 'draft' && outcome !== 'session' && outcome !== 'embedded') setHandoffDraftText(res.data.prompt);
+      if ((outcome === 'draft' || outcome === 'session' || outcome === 'embedded') && !pinned) store.setQuickOverlayOpen?.(false);
     } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
       setActionTarget(target);
       setActionNote('正文命中敏感确认规则，请前往小原邮件工作台人工确认');
