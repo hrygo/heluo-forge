@@ -5,12 +5,14 @@ description: 管理 Heluo Forge 受保护的 alpha 预发布分支：执行 main
 
 # Alpha 预发布分支管理与发版
 
+`alpha` 分支是新增的一条并行 alpha 发版路线，**不要求所有 alpha 测试版都必须基于 `alpha` 分支发布**；日常仍可直接基于 `main` 发布 `vX.Y.Z-alpha*`，仅当存在暂不合入 `main` 的实验或灰度改动需要构建测试包时使用本分支。
+
 ## 定位与分支分工
 
 | 分支 | 定位与允许标签 | 保护与合并规则 | `CHANGELOG.md` 分工 |
 | --- | --- | --- | --- |
-| `main` | 稳定主干；可发布正式版 `vX.Y.Z`、非 alpha 预发布标签及 `vX.Y.Z-alpha*` | 分支保护：强制线性历史、5 项必需 CI、1 approve + CODEOWNERS、`enforce_admins`、禁强推/禁删 | 专职晋升正式版 `vX.Y.Z` |
-| `alpha` | 受保护预发布通道；仅允许发布 `vX.Y.Z-alpha*` 测试标签 | Repository Ruleset `alpha-release-branch`：5 项必需 CI、禁强推、禁删、PR 线程解决、0 approve、允许 `merge`/`squash`/`rebase`；仅 Repository Admin 具 bypass 用于 `main -> alpha` 同步 | 专职晋升 `vX.Y.Z-alpha*` |
+| `main` | 稳定主干；可发布正式版 `vX.Y.Z`、非 alpha 预发布标签及 `vX.Y.Z-alpha*` | 分支保护：强制线性历史、5 项必需 CI、1 approve + CODEOWNERS、`enforce_admins`、禁强推/禁删 | 常规晋升主干版本（含正式版 `vX.Y.Z` 与主干 alpha 测试版） |
+| `alpha` | 新增的并行受保护预发布通道（不取代 `main` 直接发 alpha）；仅允许发布 `vX.Y.Z-alpha*` | Repository Ruleset `alpha-release-branch`：5 项必需 CI、禁强推、禁删、PR 线程解决、0 approve、允许 `merge`/`squash`/`rebase`；仅 Repository Admin 具 bypass 用于 `main -> alpha` 同步 | 仅晋升基于 `alpha` 分支发布的 `vX.Y.Z-alpha*` |
 
 ## 红线与门禁
 
