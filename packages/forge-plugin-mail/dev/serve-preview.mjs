@@ -40,6 +40,7 @@ import { createPreviewBootstrap, installPreviewFetchMock } from './mock-host.ts'
 import { App } from '../src/ui/App.tsx';
 import { ComposerCapsule } from '../src/ui/ComposerCapsule.tsx';
 import { GlobalToast } from '../src/ui/GlobalToast.tsx';
+import { MailActionCardBody, MAIL_CREATE_TODO_ACTION } from '../src/ui/MailActionCardBody.tsx';
 import { MailAssistantActions } from '../src/ui/MailAssistantActions.tsx';
 import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, MailToolViewCard } from '../src/ui/MailChatCards.tsx';
 import { MailCompanionHeaderButton } from '../src/ui/MailCompanionHeaderButton.tsx';
@@ -274,6 +275,54 @@ function ChatHostShowcase() {
             } : null,
           },
         },
+      }),
+      React.createElement('strong', { style: { fontSize: 12, marginTop: 4 } }, '对话待办行动卡（F24）'),
+      React.createElement(MailActionCardBody, {
+        store,
+        proposal: {
+          cardId: 'ac_f24_demo_1',
+          action: MAIL_CREATE_TODO_ACTION,
+          title: '跟进一季度预算审批风险清单',
+          brief: '将这封正常邮件登记为本地邮件待办，截止日期为 2027-01-05。',
+          details: {
+            title: '跟进一季度预算审批风险清单',
+            messageId: 'm_101',
+            dueDate: '2027-01-05',
+            priority: 'high',
+          },
+        },
+        act: async (verb) => ({
+          status: 'settled',
+          decision: {
+            cardId: 'ac_f24_demo_1',
+            action: MAIL_CREATE_TODO_ACTION,
+            phase: verb === 'dismiss' ? 'dismissed' : 'created',
+            data: verb === 'dismiss' ? {} : { todoId: 'todo_demo1234', todoStatus: 'open' },
+          },
+        }),
+      }),
+      React.createElement(MailActionCardBody, {
+        store,
+        proposal: {
+          cardId: 'ac_f24_demo_2',
+          action: MAIL_CREATE_TODO_ACTION,
+          title: '提交周四发布窗口值班名单',
+          brief: '已登记至本地邮件待办并与数据库对账。',
+          details: {
+            title: '提交周四发布窗口值班名单',
+            messageId: 'm_102',
+            dueDate: '2027-01-02',
+            priority: 'normal',
+            waitingOn: '李明',
+          },
+        },
+        decision: {
+          cardId: 'ac_f24_demo_2',
+          action: MAIL_CREATE_TODO_ACTION,
+          phase: 'reconciled',
+          data: { todoId: 'todo_demo5678', todoStatus: 'done' },
+        },
+        act: async () => ({ status: 'refused', reason: 'unavailable' }),
       }),
       React.createElement('strong', { style: { fontSize: 12, marginTop: 4 } }, '对话流四态发信生命周期（F22）'),
       React.createElement(MailSendLifecycleCard, {

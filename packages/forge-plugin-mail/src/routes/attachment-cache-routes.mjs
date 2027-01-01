@@ -5,6 +5,7 @@
  * Every preview, download, system open, reveal, and save-as action reads strictly
  * from the account-scoped local attachment repository (`attachmentStore`).
  */
+import { createHash } from 'node:crypto';
 import {
   buildDocumentPreview,
   decodeTextWithFallback,
@@ -19,6 +20,7 @@ import {
   TEXT_PREVIEW_MIMES,
 } from '../domain/attachment-preview.mjs';
 import { appendAuditEvent } from '../domain/audit.mjs';
+import { renderOfficeAttachmentToPdf } from '../domain/office-kit-preview.mjs';
 import {
   buildZipArchive,
   MAX_ZIP_ARCHIVE_FILES,
@@ -86,6 +88,7 @@ export async function handleAttachmentCacheRoutes({
   accountId,
   transport = null,
   attachmentStore,
+  getOfficeKit = () => null,
   localOnly = false,
   clock,
 }) {
@@ -315,6 +318,81 @@ export async function handleAttachmentCacheRoutes({
     const meta = sanitizeAttachmentList(safeJsonArray(row.attachments_json)).find((a) => a.id === attachmentId);
     if (!meta) throw new MailError('NOT_FOUND');
     const classification = classifyAttachmentPreview(meta);
+    const previewMode = rawUrl.searchParams.get('mode') === 'high-fidelity' ? 'high-fidelity' : 'fast';
+    const officeKit = typeof getOfficeKit === 'function' ? getOfficeKit() : null;
+    const highFidelityAvailable = Boolean(officeKit && typeof officeKit.convert === 'function');
+    if (classification.requiresOfficeKit || (previewMode === 'high-fidelity' && classification.supportsHighFidelity)) {
+      if (!classification.previewable) {
+        const reason = classification.reason === 'too_large_for_preview' || classification.reason === 'exceeds_download_limit'
+          ? 'too-large-for-preview'
+          : 'unsupported-preview-type';
+        throw new MailError('INVALID_INPUT', { details: { reason } });
+      }
+      if (!highFidelityAvailable) {
+        throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'office-kit-unavailable' } });
+      }
+      let loaded;
+      try {
+        loaded = await attachmentStore.readAttachmentBuffer({
+          accountId,
+          messageId,
+          attachmentId,
+          maxBytes: MAX_OFFICE_PREVIEW_BYTES,
+          priority: 'high',
+          localOnly,
+        });
+      } catch (err) {
+        if (err instanceof MailError && err.details?.reason === 'size-limit') {
+          throw new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
+        }
+        throw err;
+      }
+      const abortController = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+      res.once?.('close', onClose);
+      try {
+        const digest = createHash('sha256').update(loaded.buffer).digest('hex');
+        const rendered = await renderOfficeAttachmentToPdf({
+          officeKit,
+          accountId,
+          messageId,
+          attachmentId,
+          extension: classification.kind,
+          buffer: loaded.buffer,
+          version: digest,
+          signal: abortController.signal,
+        });
+        if (abortController.signal.aborted || res.writableEnded) {
+          return true;
+        }
+        appendAuditEvent(db, {
+          at: toIsoUtc(clock()),
+          accountId,
+          actorEvent: 'user',
+          action: 'attachment.preview',
+          outcome: 'ok',
+          count: rendered.pdf.byteLength,
+        });
+        const baseName = String(meta.fileName || 'preview').replace(/\.[^.]+$/u, '');
+        const pdfName = `${baseName || 'preview'}.pdf`;
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': String(rendered.pdf.byteLength),
+          'content-disposition': buildSafeContentDisposition('inline', pdfName),
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'no-store',
+          'x-fmail-preview-engine': 'office-kit',
+          'x-fmail-missing-fonts': encodeURIComponent(JSON.stringify(rendered.missingFonts)),
+        });
+        res.end(rendered.pdf);
+        return true;
+      } finally {
+        res.off?.('close', onClose);
+        res.removeListener?.('close', onClose);
+      }
+    }
     if (classification.kind === 'text' && classification.truncated) {
       const opened = await attachmentStore.acquireReadStream({
         accountId,
@@ -446,6 +524,7 @@ export async function handleAttachmentCacheRoutes({
       fileName: meta.fileName,
       mimeType: loaded.contentType,
       byteSize: loaded.byteSize,
+      ...(classification.supportsHighFidelity ? { highFidelityAvailable } : {}),
     });
     return true;
   }

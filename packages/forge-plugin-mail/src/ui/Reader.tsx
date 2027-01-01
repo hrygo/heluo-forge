@@ -901,9 +901,8 @@ export function Reader({
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
-    ? (paperOverride === 'light' ? '纸面：白纸 · 切换随主题' : '纸面：暗纸 · 切换随主题')
-    : (hostTheme === 'dark' ? '切换白纸' : '纸面：随主题');
-  const paperCompactLabel = effectivePaper === 'dark' ? '白纸' : '暗纸';
+    ? (paperOverride === 'light' ? '纸面：浅色纸面 · 切换随主题' : '纸面：深色纸面 · 切换随主题')
+    : (hostTheme === 'dark' ? '切换浅色纸面' : '切换深色纸面');
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
       replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
@@ -970,12 +969,13 @@ export function Reader({
                 type="button"
                 className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 data-variant="accent"
+                aria-label="问小原 · 总结或拟稿"
+                title="问小原 · 总结或拟稿"
                 disabled={handoffBusy}
                 onClick={() => onHandoffToChat(message)}
               >
                 <IconSparkles size={13} />
-                <span className="fmail-reader-ai-full">{handoffBusy ? '检查中…' : '交给小原'}</span>
-                <span className="fmail-reader-ai-short">{handoffBusy ? '检查中' : '小原'}</span>
+                <span>{handoffBusy ? '检查中…' : '小原'}</span>
               </button>
             ) : null}
             <button
@@ -1027,17 +1027,6 @@ export function Reader({
               >
                 <IconCheck size={13} />
                 <span>{message.triageState === 'done' ? '重开' : '已处理'}</span>
-              </button>
-            ) : null}
-            {!isSpam ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
-                title={paperToggleLabel}
-                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-              >
-                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                <span>{paperCompactLabel}</span>
               </button>
             ) : null}
             {showMoreMenu ? (
@@ -1099,7 +1088,7 @@ export function Reader({
                       <button
                         type="button"
                         role="menuitem"
-                        className="fmail-more-option fmail-more-narrow-only"
+                        className="fmail-more-option"
                         onClick={() => {
                           setMoreOpen(false);
                           setPaperOverride((prev) => (prev ? null : oppositePaper));

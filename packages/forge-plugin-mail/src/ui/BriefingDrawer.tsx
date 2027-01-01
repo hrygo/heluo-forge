@@ -465,28 +465,45 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     }
     const text = summaryLines.join('\n');
     const firstAction = data.actions[0];
-    let outcome: 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
+    let outcome: 'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
     if (typeof store.handoffToSession === 'function' && firstAction?.messageId) {
+      const wireTitle = String(firstAction.title || data.headline || '晨报摘要')
+        .replace(/[\r\n]+/gu, ' ')
+        .replace(/\[/gu, '(')
+        .replace(/\]/gu, ')')
+        .trim()
+        .slice(0, 120) || '晨报摘要';
+      const mailRef = `forge-mail:msg:${firstAction.messageId}`;
       outcome = await store.handoffToSession({
         prompt: text,
+        shortPrompt: '请结合所附邮件与上述晨报要点帮我梳理优先行动项。',
+        reference: {
+          source: 'forge-mail',
+          ref: mailRef,
+          label: wireTitle,
+          appearance: 'file',
+          clipboardText: `邮件：${wireTitle}`,
+        },
         messageId: firstAction.messageId,
         ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
         subject: firstAction.title || data.headline || '晨报摘要',
         spamState: 'clean',
-        guidanceText: '已将晨报摘要填入对话草稿 · 请确认后发送',
+        guidanceText: '已附带邮件引用并填入晨报摘要草稿 · 请确认后发送',
         mode: 'read',
       });
     } else {
       outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
     }
-    const notice = outcome === 'session'
-      ? '已在新对话填入晨报摘要草稿（不自动发送）。'
-      : outcome === 'draft'
-        ? '已填入主对话输入框（不自动发送）。'
-        : outcome === 'clipboard'
-          ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
-          : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
-    setHandoffFeedback({ outcome: outcome === 'session' ? 'draft' : outcome, text, notice });
+    const notice = outcome === 'embedded'
+      ? '已在右侧小原对话填入晨报摘要草稿（不自动发送）。'
+      : outcome === 'session'
+        ? '已在新对话填入晨报摘要草稿（不自动发送）。'
+        : outcome === 'draft'
+          ? '已填入主对话输入框（不自动发送）。'
+          : outcome === 'clipboard'
+            ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
+            : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
+    setHandoffFeedback({ outcome: outcome === 'session' || outcome === 'embedded' ? 'draft' : outcome, text, notice });
     store.announce(notice);
   };
 
@@ -612,9 +629,16 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   <IconSparkles size={13} />
                   <span>{running ? '生成中…' : '生成新一期晨报'}</span>
                 </button>
-                <button type="button" className="fmail-btn" disabled={!data || (data.emptyWindow && commitments.length === 0)} onClick={() => void handleSendToChatDraft()}>
+                <button
+                  type="button"
+                  className="fmail-btn"
+                  aria-label="问小原 · 解读晨报"
+                  title="问小原 · 解读晨报"
+                  disabled={!data || (data.emptyWindow && commitments.length === 0)}
+                  onClick={() => void handleSendToChatDraft()}
+                >
                   <IconSparkles size={13} />
-                  <span>交给小原</span>
+                  <span>小原</span>
                 </button>
               </>
             ) : null}

@@ -223,6 +223,42 @@ function extractBareEmail(raw) {
   return trimmed;
 }
 
+const SUBJECT_PREFIX_RE = /^(?:(?:re|fwd|fw)\s*[:：]|(?:回复|答复|转发)\s*[:：])\s*/iu;
+
+/**
+ * Strip stacked reply/forward prefixes (ASCII/full-width, EN/CN) and emit a
+ * single canonical `Re: ` or `Fwd: ` prefix.
+ */
+export function formatReplyForwardSubject(rawSubject, kind) {
+  let core = String(rawSubject ?? '').trim();
+  while (SUBJECT_PREFIX_RE.test(core)) {
+    core = core.replace(SUBJECT_PREFIX_RE, '').trim();
+  }
+  const prefix = kind === 'forward' ? 'Fwd: ' : 'Re: ';
+  return core ? `${prefix}${core}` : (kind === 'forward' ? 'Fwd:' : 'Re:');
+}
+
+function escapeQuoteHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function buildReferenceQuoteHtml(normalizedSource, kind) {
+  const heading = kind === 'forward' ? '转发邮件' : '原始邮件';
+  const paragraphs = String(normalizedSource ?? '')
+    .replace(/\r\n?/gu, '\n')
+    .split(/\n{2,}/u)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => `<p>${escapeQuoteHtml(part).replaceAll('\n', '<br />')}</p>`)
+    .join('');
+  return `<blockquote class="ReferenceQuote"><p><strong>${heading}</strong></p>${paragraphs}</blockquote>`;
+}
+
 export function createDraft(db, {
   accountId,
   employeeScope,
@@ -317,7 +353,7 @@ export function createDraft(db, {
         }
       }
       if (!subject && msg.subject) {
-        subject = kind === 'forward' ? `Fwd: ${msg.subject}` : `Re: ${msg.subject}`;
+        subject = formatReplyForwardSubject(msg.subject, kind);
       }
       const divider = kind === 'forward' ? '---------- 转发邮件 ----------' : '---------- 原始邮件 ----------';
       const rawSourceBody = (typeof msg.body_text === 'string' && msg.body_text.trim() !== '')
@@ -333,6 +369,7 @@ export function createDraft(db, {
             .split('\n')
             .map((line) => `> ${line}`)
             .join('\n');
+          let htmlSource = normalizedSource;
           const marker = '\n[原邮件较长，已截断引用]';
           if (Buffer.byteLength(quoted, 'utf8') > quoteBudget) {
             const target = Math.max(0, quoteBudget - Buffer.byteLength(marker, 'utf8'));
@@ -341,16 +378,15 @@ export function createDraft(db, {
               sliceLen = Math.floor(sliceLen * 0.9);
             }
             quoted = `${quoted.slice(0, sliceLen).trimEnd()}${marker}`;
+            htmlSource = quoted
+              .split('\n')
+              .map((line) => line.replace(/^> ?/u, ''))
+              .join('\n');
           }
           const quoteBlock = `${divider}\n${quoted}`;
           text = text.trim() ? `${text.trimEnd()}\n\n${quoteBlock}` : `\n\n${quoteBlock}`;
           if (html && !html.includes('ReferenceQuote')) {
-            const escapedQuote = quoteBlock
-              .replaceAll('&', '&amp;')
-              .replaceAll('<', '&lt;')
-              .replaceAll('>', '&gt;')
-              .replaceAll('\n', '<br />');
-            html = sanitizeComposeHtml(`${html}<blockquote class="ReferenceQuote">${escapedQuote}</blockquote>`).html;
+            html = sanitizeComposeHtml(`${html}${buildReferenceQuoteHtml(htmlSource, kind)}`).html;
           }
         }
       }

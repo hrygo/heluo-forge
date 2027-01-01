@@ -1443,11 +1443,13 @@ export function TodayWorkbench({
                             <button
                               type="button"
                               className="fmail-btn fmail-btn-compact"
+                              aria-label="问小原 · 总结或拟稿"
+                              title="问小原 · 总结或拟稿"
                               disabled={handoffBusyId === msg.id}
                               onClick={() => void handleHandoffFocusMessage(msg.id)}
                             >
                               <IconSparkles size={12} />
-                              <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                              <span>{handoffBusyId === msg.id ? '检查中…' : '小原'}</span>
                             </button>
                           ) : null}
                         </div>
@@ -1574,11 +1576,13 @@ export function TodayWorkbench({
                               <button
                                 type="button"
                                 className="fmail-btn fmail-btn-compact"
+                                aria-label="问小原 · 总结或拟稿"
+                                title="问小原 · 总结或拟稿"
                                 disabled={handoffBusyId === msg.id}
                                 onClick={() => void handleHandoffFocusMessage(msg.id)}
                               >
                                 <IconSparkles size={12} />
-                                <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                                <span>{handoffBusyId === msg.id ? '检查中…' : '小原'}</span>
                               </button>
                             ) : null}
                             <div className="fmail-snooze-wrap">
@@ -1682,11 +1686,13 @@ export function TodayWorkbench({
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
+                        aria-label="问小原 · 总结或拟稿"
+                        title="问小原 · 总结或拟稿"
                         disabled={handoffBusyId === selectedMail.id}
                         onClick={() => void handleHandoffFocusMessage(selectedMail.id)}
                       >
                         <IconSparkles size={12} />
-                        <span>{handoffBusyId === selectedMail.id ? '检查中…' : '交给小原'}</span>
+                        <span>{handoffBusyId === selectedMail.id ? '检查中…' : '小原'}</span>
                       </button>
                     ) : null}
                     {selectedFocus ? (
@@ -1856,11 +1862,13 @@ export function TodayWorkbench({
                           <button
                             type="button"
                             className="fmail-btn fmail-btn-compact"
+                            aria-label="问小原 · 协助推进"
+                            title="问小原 · 协助推进"
                             disabled={handoffBusyId === selectedTodo.messageId}
                             onClick={() => void handleHandoffFocusMessage(selectedTodo.messageId!)}
                           >
                             <IconSparkles size={12} />
-                            <span>交给小原</span>
+                            <span>小原</span>
                           </button>
                         ) : null}
                         {selectedTodo.plannedFor && !(selectedTodo.dueDate && todayDateStr && selectedTodo.dueDate <= todayDateStr) ? (

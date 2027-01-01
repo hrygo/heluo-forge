@@ -373,10 +373,55 @@ function runAdd(options) {
   console.log(`changelog: created fragment ${displayPath}`);
 }
 
+function gitTry(root, args) {
+  try {
+    return execFileSync('git', ['-C', root, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function isGitAncestor(root, ancestor, descendant) {
+  try {
+    execFileSync('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, descendant], {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the default base ref for local `check-pr` runs.
+ * Mirrors sensitive-scan's pre-push base selection: branches cut from a
+ * descended `origin/alpha` compare against `origin/alpha` instead of falsely
+ * flagging `CHANGELOG.md` promotions already merged into `alpha`.
+ */
+export function resolveDefaultPrBase(root, headRef = 'HEAD', branch = '') {
+  if (branch === 'main' || branch === 'alpha') return 'origin/main';
+  const mainSha = gitTry(root, ['rev-parse', '--verify', 'origin/main']);
+  const alphaSha = gitTry(root, ['rev-parse', '--verify', 'origin/alpha']);
+  if (mainSha && alphaSha && alphaSha !== mainSha && isGitAncestor(root, mainSha, alphaSha)) {
+    const mainMergeBase = gitTry(root, ['merge-base', mainSha, headRef]);
+    const alphaMergeBase = gitTry(root, ['merge-base', alphaSha, headRef]);
+    if (
+      alphaMergeBase
+      && (!mainMergeBase || (alphaMergeBase !== mainMergeBase && isGitAncestor(root, mainMergeBase, alphaMergeBase)))
+    ) {
+      return 'origin/alpha';
+    }
+  }
+  return 'origin/main';
+}
+
 function runCheckPr(options) {
-  const base = options.base ?? 'origin/main';
   const head = options.head ?? 'HEAD';
   const branch = options.branch || (getCurrentGitBranch(REPO_ROOT) ?? '');
+  const base = options.base ?? resolveDefaultPrBase(REPO_ROOT, head, branch);
   const fileChanges = options.worktree
     ? listWorktreeFileStatuses(REPO_ROOT, base)
     : listChangedFileStatuses(REPO_ROOT, base, head);

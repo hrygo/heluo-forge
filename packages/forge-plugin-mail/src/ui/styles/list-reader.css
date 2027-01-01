@@ -557,7 +557,7 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -894,6 +894,8 @@
   overflow: hidden;
   min-height: 0;
   flex: 1;
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .fmail-root .fmail-lightbox-pdf {
@@ -942,10 +944,6 @@
   }
 }
 
-.fmail-root .fmail-reader-ai-short {
-  display: none;
-}
-
 .fmail-root .fmail-thread-strip {
   display: inline-flex;
   align-items: center;
@@ -972,12 +970,6 @@
   .fmail-root .fmail-reader-secondary-btn {
     display: none;
   }
-  .fmail-root .fmail-reader-ai-full {
-    display: none;
-  }
-  .fmail-root .fmail-reader-ai-short {
-    display: inline;
-  }
 }
 
 @container fmail-detail (max-width: 680px) {
@@ -985,11 +977,23 @@
     padding: 12px 14px 10px;
   }
   .fmail-root .fmail-reader-actions .fmail-btn {
-    padding: 0 8px;
+    padding: 0 7px;
     font: var(--fmail-font-meta-strong);
   }
   .fmail-root .fmail-quick-reply-bar {
     padding: 8px 12px;
+  }
+}
+
+@container fmail-detail (max-width: 640px) {
+  .fmail-root .fmail-reader-secondary-btn {
+    display: none;
+  }
+  .fmail-root .fmail-reader-actions {
+    gap: 2px;
+  }
+  .fmail-root .fmail-reader-actions .fmail-btn {
+    padding: 0 6px;
   }
 }
 

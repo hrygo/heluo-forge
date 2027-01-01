@@ -22,9 +22,11 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconSparkles,
   IconSunFocus,
 } from './icons.tsx';
 import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
+import { MailEmbeddedChatPane } from './MailEmbeddedChatPane.tsx';
 import { MailList } from './MailList.tsx';
 import { type MailPriorityFilter } from './priority-labels.ts';
 import { Reader, type LinkedTodoItem } from './Reader.tsx';
@@ -45,12 +47,14 @@ import {
   type MailBriefingInsight,
   type MailContextMenuDispatch,
   type MailDetail,
+  type MailEmbeddedChatBridge,
   type MailFolder,
   type MailListItem,
   type MailMessageMenuActionId,
   type MailRecallRequest,
   type MailSafeEntity,
   type MailSenderDomainScope,
+  type MailSessionReference,
   type MailSharedStore,
   type MailThreadItem,
   type MailTriageState,
@@ -65,6 +69,9 @@ export interface AppProps {
   useContextMenu?: () => {
     getTriggerProps?: (target: unknown, handlers?: Record<string, unknown>) => Record<string, unknown>;
   };
+  SessionProvider?: React.ComponentType<{ session: MailSessionReference; children?: React.ReactNode }>;
+  renderSlot?: (name: string, props?: Record<string, unknown>) => React.ReactNode;
+  embeddedChatBridge?: MailEmbeddedChatBridge | null;
 }
 
 const SERVER_ACTIVE_JOB_STATES = new Set<SendJobSnapshot['state']>([
@@ -217,7 +224,7 @@ function HandoffConfirmDialog({
           <h3 className="fmail-title">敏感内容交接确认</h3>
         </div>
         <div className="fmail-modal-body">
-          <p className="fmail-auth-copy">该邮件命中内容安全确认规则。确认后仅将脱敏纯文本填入主对话输入框，不会自动发送。</p>
+          <p className="fmail-auth-copy">该邮件包含需要确认的敏感信息。确认后仅将脱敏纯文本填入小原对话输入框，不会自动发送。</p>
           {hitCodes.length > 0 || findings.length > 0 ? (
             <div className="fmail-banner fmail-confirm-challenge">
               {hitCodes.length > 0 ? (
@@ -296,7 +303,15 @@ function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void
   );
 }
 
-export function App({ store, panelActive = true, onOpenSettings, useContextMenu }: AppProps) {
+export function App({
+  store,
+  panelActive = true,
+  onOpenSettings,
+  useContextMenu,
+  SessionProvider,
+  renderSlot,
+  embeddedChatBridge = null,
+}: AppProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [folders, setFolders] = React.useState<MailFolder[]>([]);
   const [activeFolderId, setActiveFolderId] = React.useState<string>('');
@@ -1097,31 +1112,44 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const handleHandoffToChat = React.useCallback(async (message: MailDetail, confirmDlp = false) => {
     setHandoffBusy(true);
     try {
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
+      const res = await store.apiFetch<{
+        prompt: string;
+        shortPrompt?: string;
+        reference?: { source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText?: string };
+      }>(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
         method: 'POST',
         body: JSON.stringify({ confirmDlp }),
       });
       if (res.ok) {
         setHandoffConfirmState(null);
+        const handoffPayload = {
+          prompt: res.data.prompt,
+          ...(res.data.shortPrompt ? { shortPrompt: res.data.shortPrompt } : {}),
+          ...(res.data.reference ? { reference: res.data.reference } : {}),
+        };
         const outcome = typeof store.handoffToSession === 'function'
           ? await store.handoffToSession({
-            prompt: res.data.prompt,
+            ...handoffPayload,
             messageId: message.id,
             ...(message.folderId ? { folderId: message.folderId } : {}),
             subject: message.subject || '（无主题）',
             spamState: message.spamState,
-            guidanceText: '已在新对话填入邮件分析草稿 · 请确认后发送',
+            guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
             mode: 'read',
           })
-          : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+          : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
         store.announce(
-          outcome === 'session'
-            ? '已在新对话填入分析草稿，确认后发送'
-            : outcome === 'draft'
-              ? '已填入主对话输入框，确认后发送'
-              : outcome === 'clipboard'
-                ? '已复制分析提示语到剪贴板'
-                : '请手动复制内容前往主对话',
+          outcome === 'embedded'
+            ? (store.getSnapshot().embeddedChat?.resumed
+              ? '已续聊该邮件关联的小原对话，并填入草稿（不自动发送）'
+              : '已在右侧小原对话填入分析草稿，确认后发送')
+            : outcome === 'session'
+              ? '已在新对话填入分析草稿，确认后发送'
+              : outcome === 'draft'
+                ? '已填入主对话输入框，确认后发送'
+                : outcome === 'clipboard'
+                  ? '已复制分析提示语到剪贴板'
+                  : '请手动复制内容前往主对话',
         );
       } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
         const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
@@ -1503,12 +1531,21 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   ) => {
     setHandoffBusy(true);
     try {
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
+      const res = await store.apiFetch<{
+        prompt: string;
+        shortPrompt?: string;
+        reference?: { source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText?: string };
+      }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
         method: 'POST',
         body: JSON.stringify({ confirmDlp, ...(intent ? { intent } : {}) }),
       });
       if (res.ok) {
         setHandoffConfirmState(null);
+        const handoffPayload = {
+          prompt: res.data.prompt,
+          ...(res.data.shortPrompt ? { shortPrompt: res.data.shortPrompt } : {}),
+          ...(res.data.reference ? { reference: res.data.reference } : {}),
+        };
         const resolvedSid = targetSessionId ?? store.getActiveSessionId?.() ?? null;
         if (msg.spamState === 'clean') {
           store.setLinkedContext?.({
@@ -1518,16 +1555,35 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             spamState: msg.spamState,
           }, resolvedSid);
         }
-        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        const embeddedEnabled = store.getSnapshot().bootstrap?.settings?.embeddedChatEnabled !== false;
+        const canEmbed = Boolean(panelActive && embeddedEnabled && embeddedChatBridge?.isAvailable() && typeof store.handoffToSession === 'function');
+        const outcome = canEmbed
+          ? await store.handoffToSession!({
+            ...handoffPayload,
+            messageId: msg.id,
+            ...(msg.folderId ? { folderId: msg.folderId } : {}),
+            subject: msg.subject || '（无主题）',
+            spamState: msg.spamState,
+            guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
+            mode: 'read',
+            source: 'context-menu',
+          })
+          : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
         if (outcome === 'draft') {
           store.openChatView?.();
         }
         store.announce(
-          outcome === 'draft'
-            ? '已填入当前对话草稿，确认后发送'
-            : outcome === 'clipboard'
-              ? '已复制内容到剪贴板'
-              : '请手动复制内容前往对话',
+          outcome === 'embedded'
+            ? (store.getSnapshot().embeddedChat?.resumed
+              ? '已续聊该邮件关联的小原对话，并填入草稿（不自动发送）'
+              : '已在右侧小原对话填入草稿，确认后发送')
+            : outcome === 'session'
+              ? '已在新对话填入草稿，确认后发送'
+              : outcome === 'draft'
+                ? '已填入当前对话草稿，确认后发送'
+                : outcome === 'clipboard'
+                  ? '已复制内容到剪贴板'
+                  : '请手动复制内容前往对话',
         );
       } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
         const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
@@ -2453,6 +2509,79 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             <span>写邮件</span>
           </button>
           <span className="fmail-toolbar-divider" aria-hidden="true" />
+          {canBrowseLocal ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-toolbar fmail-topbar-ai-btn"
+              data-active={snap.embeddedChat?.open ? 'true' : 'false'}
+              aria-pressed={Boolean(snap.embeddedChat?.open)}
+              aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
+              title={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
+              data-testid="fmail-topbar-embedded-chat-btn"
+              onClick={() => {
+                const cur = store.getSnapshot().embeddedChat;
+                if (cur?.open) {
+                  store.closeEmbeddedChat?.();
+                  return;
+                }
+                if (cur?.sessionId && cur?.workspaceId && cur?.status !== 'recovery') {
+                  store.setEmbeddedChatOpen?.(true);
+                  return;
+                }
+                void (async () => {
+                  const ws = await store.ensureMailWorkspace?.();
+                  if (!ws || ws.status === 'deleted_by_user') {
+                    store.setEmbeddedChatState?.({
+                      open: true,
+                      status: ws?.status === 'deleted_by_user' ? 'recovery' : 'unavailable',
+                      sessionId: null,
+                      workspaceId: null,
+                      workspaceTitle: ws?.title || '小原邮件WS',
+                      error: null,
+                    });
+                    return;
+                  }
+                  if (ws.status === 'ready' && ws.workspaceId && embeddedChatBridge?.isAvailable()) {
+                    store.setEmbeddedChatState?.({
+                      open: true,
+                      status: 'loading',
+                      workspaceId: ws.workspaceId,
+                      workspaceTitle: ws.title,
+                      error: null,
+                    });
+                    try {
+                      const nextSid = await embeddedChatBridge.connectWorkspace(ws.workspaceId);
+                      store.setEmbeddedChatState?.({
+                        open: true,
+                        sessionId: nextSid,
+                        workspaceId: ws.workspaceId,
+                        workspaceTitle: ws.title,
+                        resumed: false,
+                        status: 'ready',
+                        error: null,
+                      });
+                    } catch {
+                      store.setEmbeddedChatState?.({
+                        open: true,
+                        status: 'error',
+                        error: '无法连接小原默认工作区会话，请重试。',
+                      });
+                    }
+                    return;
+                  }
+                  store.setEmbeddedChatState?.({
+                    open: true,
+                    status: 'unavailable',
+                    workspaceId: ws.workspaceId,
+                    workspaceTitle: ws.title || '小原邮件WS',
+                  });
+                })();
+              }}
+            >
+              <IconSparkles size={13} />
+              <span className="fmail-topbar-secondary-label">小原</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
@@ -2547,6 +2676,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       />
       ) : null}
 
+      <div className="fmail-workspace-shell" data-embedded-chat-open={snap.embeddedChat?.open ? 'true' : 'false'}>
+      <div className="fmail-workspace-primary">
       {effectiveTab === 'today' ? (
         <TodayWorkbench
           store={store}
@@ -3049,6 +3180,20 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         </section>
       </main>
       )}
+      </div>
+      <MailEmbeddedChatPane
+        store={store}
+        bridge={embeddedChatBridge}
+        SessionProvider={SessionProvider}
+        renderSlot={renderSlot}
+        activeMessage={detail ? {
+          id: detail.id,
+          folderId: detail.folderId,
+          subject: detail.subject,
+          spamState: detail.spamState,
+        } : null}
+      />
+      </div>
 
       <BriefingDrawer
         open={briefingOpen}

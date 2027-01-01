@@ -776,119 +776,53 @@ test('fail-closed: sidebarRightTabs and right-pane slots do not register when ma
   for (const cleanup of runtime.effects) cleanup();
 });
 
-test('F2 compat: openTabIn returning void on DSH 0.3.0-rc.2 confirms via synchronous openTabs without false positives', async () => {
-  // (1) DSH 0.3.0-rc.2 host: no isShowingIn, openTabIn always returns undefined.
-  {
-    const { exported, runtime } = loadMailClient();
-    const selectPanelCalls = [];
-    const hiddenTabIds = [];
-    const openTabsData = [
-      { sessionId: 'sid-stale', tabId: 'tab-stale-1', kind: 'forge-mail', contentId: 'page://forge-mail' },
-      { sessionId: 'sid-flash', tabId: 'tab-flash-1', kind: 'forge-mail', contentId: 'page://forge-mail' },
-    ];
-    const flashSerialBySid = new Map([['sid-flash', 0]]);
-    const origInject = runtime.ctx.inject;
-    runtime.ctx.inject = (services, cb) => {
-      if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
-        const cleanup = cb({
-          sidebarRight: {
-            mounted: { getSnapshot: () => 'sid-1' },
-            openTabs: { getSnapshot: () => openTabsData.slice() },
-            flashOf: (sid) => ({
-              getSnapshot: () => (flashSerialBySid.has(sid) ? { paneId: 'pane1', serial: flashSerialBySid.get(sid) } : undefined),
-            }),
-            openTab: () => {},
-            openTabIn: (sessionId, kind) => {
-              if (sessionId === 'sid-2') {
-                if (!openTabsData.some((entry) => entry.sessionId === 'sid-2' && entry.kind === kind)) {
-                  openTabsData.push({ sessionId: 'sid-2', tabId: 'tab-030-2', kind, contentId: 'page://forge-mail' });
-                }
-              } else if (sessionId === 'sid-flash') {
-                flashSerialBySid.set('sid-flash', (flashSerialBySid.get('sid-flash') ?? 0) + 1);
-              }
-              return undefined;
-            },
-            hide: (tabId) => { hiddenTabIds.push(tabId); },
+test('F2 contract: openTabIn trusts TabId | undefined authoritatively without void-host heuristics', async () => {
+  const { exported, runtime } = loadMailClient();
+  const selectPanelCalls = [];
+  const hiddenTabIds = [];
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+      const cleanup = cb({
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sid-1' },
+          openTabs: {
+            getSnapshot: () => [
+              { sessionId: 'sid-stale', tabId: 'tab-stale-1', kind: 'forge-mail', contentId: 'page://forge-mail' },
+            ],
           },
-          sidebarRightTabs: { register: () => () => {} },
-          slots: runtime.ctx.slots,
-        });
-        return () => { if (typeof cleanup === 'function') cleanup(); };
-      }
-      if (Array.isArray(services) && services.includes('layout')) {
-        return cb({ layout: { selectPanel: (panelId) => { selectPanelCalls.push(panelId); } } });
-      }
-      return origInject?.(services, cb);
-    };
-
-    exported.apply(runtime.ctx);
-    await flush();
-    for (const slot of ['sidebar.panellist', 'main', 'settings.section', 'shell.overlay', 'sidebar.right.pane.tab']) {
-      runtime.declare(slot);
+          isShowingIn: () => false,
+          openTab: () => {},
+          openTabIn: (sessionId) => (sessionId === 'sid-2' ? 'tab-real-2' : undefined),
+          hide: (tabId) => { hiddenTabIds.push(tabId); },
+        },
+        sidebarRightTabs: { register: () => () => {} },
+        slots: runtime.ctx.slots,
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
     }
-    const mailStore = runtime.registrations.find((e) => e.name === 'shell.overlay').component({}).children[0].props.store;
-
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_1', folderId: 'inbox' }, 'sid-2'), true);
-    assert.deepEqual(selectPanelCalls, [], '0.3.0-rc.2 openTabIn creating tab synchronously must not bounce to main panel');
-    assert.equal(mailStore.toggleRightPane('sid-2'), true);
-    assert.deepEqual(hiddenTabIds, ['tab-030-2'], 'recovered tabId from openTabs must drive hide()');
-
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_2', folderId: 'inbox' }, 'sid-2'), true);
-    assert.deepEqual(selectPanelCalls, [], 're-opening adopted 0.3.0-rc.2 tab must still return true');
-
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_flash', folderId: 'inbox' }, 'sid-flash'), true);
-    assert.deepEqual(selectPanelCalls, [], 'flashOf serial advance confirms adopted tab reuse on 0.3.0-rc.2');
-
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_3', folderId: 'inbox' }, 'sid-unadopted'), false);
-    assert.equal(selectPanelCalls.length, 1);
-
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_4', folderId: 'inbox' }, 'sid-stale'), false);
-    assert.equal(selectPanelCalls.length, 2, 'stale openTabs entry without new tab or flash advance must return false');
-
-    for (const cleanup of runtime.effects) cleanup();
-  }
-
-  // (2) DSH 0.4.0-rc.2 host: has isShowingIn, undefined return is authoritative even with stale openTabs.
-  {
-    const { exported, runtime } = loadMailClient();
-    const selectPanelCalls = [];
-    const origInject = runtime.ctx.inject;
-    runtime.ctx.inject = (services, cb) => {
-      if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
-        const cleanup = cb({
-          sidebarRight: {
-            mounted: { getSnapshot: () => 'sid-1' },
-            openTabs: {
-              getSnapshot: () => [
-                { sessionId: 'sid-stale-040', tabId: 'tab-stale-040', kind: 'forge-mail', contentId: 'page://forge-mail' },
-              ],
-            },
-            isShowingIn: () => false,
-            openTab: () => {},
-            openTabIn: () => undefined,
-          },
-          sidebarRightTabs: { register: () => () => {} },
-          slots: runtime.ctx.slots,
-        });
-        return () => { if (typeof cleanup === 'function') cleanup(); };
-      }
-      if (Array.isArray(services) && services.includes('layout')) {
-        return cb({ layout: { selectPanel: (panelId) => { selectPanelCalls.push(panelId); } } });
-      }
-      return origInject?.(services, cb);
-    };
-
-    exported.apply(runtime.ctx);
-    await flush();
-    for (const slot of ['sidebar.panellist', 'main', 'settings.section', 'shell.overlay', 'sidebar.right.pane.tab']) {
-      runtime.declare(slot);
+    if (Array.isArray(services) && services.includes('layout')) {
+      return cb({ layout: { selectPanel: (panelId) => { selectPanelCalls.push(panelId); } } });
     }
-    const mailStore = runtime.registrations.find((e) => e.name === 'shell.overlay').component({}).children[0].props.store;
-    assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_5', folderId: 'inbox' }, 'sid-stale-040'), false);
-    assert.equal(selectPanelCalls.length, 1);
+    return origInject?.(services, cb);
+  };
 
-    for (const cleanup of runtime.effects) cleanup();
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of ['sidebar.panellist', 'main', 'settings.section', 'shell.overlay', 'sidebar.right.pane.tab']) {
+    runtime.declare(slot);
   }
+  const mailStore = runtime.registrations.find((e) => e.name === 'shell.overlay').component({}).children[0].props.store;
+
+  assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_1', folderId: 'inbox' }, 'sid-2'), true);
+  assert.deepEqual(selectPanelCalls, [], 'returned TabId confirms adoption without bouncing to main panel');
+  assert.equal(mailStore.toggleRightPane('sid-2'), true);
+  assert.deepEqual(hiddenTabIds, ['tab-real-2']);
+
+  assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_2', folderId: 'inbox' }, 'sid-stale'), false);
+  assert.equal(selectPanelCalls.length, 1, 'undefined return is authoritative even with stale openTabs');
+
+  for (const cleanup of runtime.effects) cleanup();
 });
 
 test('P13 anti-bounce: handoffToSession does not bounce back to mail panel when new session is not yet adopted', async () => {

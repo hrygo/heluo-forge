@@ -1875,3 +1875,442 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 .fmail-settings .fmail-cache-meter[data-tone="warn"] .fmail-cache-label {
   color: var(--fmail-warn-text);
 }
+
+/* ── In-page embedded XiaoYuan chat pane & default workspace settings (F28–F30) ── */
+
+.fmail-topbar-ai-btn[data-active="true"] {
+  background: var(--fmail-accent-bg);
+  border-color: var(--fmail-accent-border);
+  color: var(--fmail-accent-fg);
+}
+
+.fmail-workspace-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fmail-workspace-primary {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fmail-embedded-chat-scrim {
+  display: none;
+}
+
+.fmail-embedded-chat-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--fmail-embedded-chat-width, 420px);
+  width: var(--fmail-embedded-chat-width, 420px);
+  min-width: 340px;
+  max-width: 560px;
+  min-height: 0;
+  background: var(--fmail-surface);
+  border-left: var(--fmail-hairline) solid var(--fmail-border);
+}
+
+.fmail-embedded-chat-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 20;
+  background: transparent;
+}
+
+.fmail-embedded-chat-resizer:focus-visible {
+  background: var(--fmail-accent-border);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .fmail-embedded-chat-resizer:hover {
+    background: var(--fmail-accent-border);
+  }
+}
+
+.fmail-embedded-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 10px 6px 12px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface);
+}
+
+.fmail-embedded-chat-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fmail-embedded-chat-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--fmail-font-ui-strong);
+  font-weight: 500;
+  color: var(--fmail-text);
+  white-space: nowrap;
+}
+
+.fmail-embedded-chat-ws-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--fmail-radius-xl);
+  corner-shape: round;
+  font: var(--fmail-font-caption-strong);
+  font-weight: 500;
+  color: var(--fmail-accent-fg);
+  background: var(--fmail-accent-bg);
+  border: var(--fmail-hairline) solid var(--fmail-accent-border);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-embedded-chat-session-wrap {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.fmail-embedded-chat-session-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 6px;
+  border: var(--fmail-hairline) solid transparent;
+  border-radius: var(--fmail-radius-sm);
+  background: transparent;
+  color: var(--fmail-text-secondary);
+  font: var(--fmail-font-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fmail-embedded-chat-session-btn:focus-visible {
+  background: var(--fmail-hover);
+  border-color: var(--fmail-border);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .fmail-embedded-chat-session-btn:hover {
+    background: var(--fmail-hover);
+    border-color: var(--fmail-border);
+  }
+}
+
+.fmail-embedded-chat-session-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-embedded-chat-session-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 220px;
+  max-width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--fmail-radius-md);
+  corner-shape: round;
+  background: var(--fmail-overlay);
+  box-shadow: var(--fmail-shadow);
+  z-index: 900;
+}
+
+.fmail-embedded-chat-session-empty {
+  padding: 10px 12px;
+  font: var(--fmail-font-meta);
+  color: var(--fmail-text-muted);
+}
+
+.fmail-embedded-chat-session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--fmail-radius-xs);
+  background: transparent;
+  color: var(--fmail-text);
+  font: var(--fmail-font-meta);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .fmail-embedded-chat-session-item:hover {
+    background: var(--fmail-hover);
+  }
+}
+
+.fmail-embedded-chat-session-item[data-active="true"] {
+  background: var(--fmail-accent-bg);
+  color: var(--fmail-accent-fg);
+  font-weight: 500;
+}
+
+.fmail-embedded-chat-session-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-embedded-chat-running-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-accent);
+}
+
+.fmail-embedded-chat-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.fmail-embedded-chat-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--fmail-surface-subtle);
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  font: var(--fmail-font-caption);
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-embedded-chat-context-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fmail-embedded-chat-context-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.fmail-embedded-chat-resumed-pill {
+  padding: 1px 6px;
+  border-radius: var(--fmail-radius-xl);
+  corner-shape: round;
+  font: var(--fmail-font-caption-strong);
+  font-weight: 500;
+  background: var(--fmail-success-bg);
+  color: var(--fmail-success-text);
+  border: var(--fmail-hairline) solid var(--fmail-success-border);
+}
+
+.fmail-embedded-chat-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fmail-embedded-chat-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 6px;
+}
+
+.fmail-embedded-chat-starter-pill {
+  padding: 4px 10px;
+  border-radius: var(--fmail-radius-xl);
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text-secondary);
+  font: var(--fmail-font-caption-strong);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fmail-embedded-chat-starter-pill:focus-visible {
+  background: var(--fmail-accent-bg);
+  border-color: var(--fmail-accent-border);
+  color: var(--fmail-accent-fg);
+  outline: none;
+}
+
+@media (hover: hover) {
+  .fmail-embedded-chat-starter-pill:hover {
+    background: var(--fmail-accent-bg);
+    border-color: var(--fmail-accent-border);
+    color: var(--fmail-accent-fg);
+  }
+}
+
+.fmail-embedded-chat-slot-wrap,
+.fmail-embedded-conversation-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fmail-embedded-chat-foot-hint {
+  padding: 4px 12px 8px;
+  font: var(--fmail-font-caption);
+  color: var(--fmail-text-muted);
+  text-align: center;
+}
+
+.fmail-embedded-chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  padding: 24px 18px;
+  text-align: center;
+  font: var(--fmail-font-meta);
+  color: var(--fmail-text-muted);
+}
+
+.fmail-embedded-chat-recovery,
+.fmail-ws-recovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 12px;
+  padding: 12px 14px;
+  border-radius: var(--fmail-radius-md);
+  corner-shape: round;
+  background: var(--fmail-warn-bg);
+  border: 1px dashed var(--fmail-warn-border);
+  color: var(--fmail-warn-text);
+  font: var(--fmail-font-meta);
+}
+
+.fmail-embedded-chat-recovery-head,
+.fmail-ws-recovery-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.fmail-embedded-chat-recovery-copy {
+  margin: 0;
+  color: var(--fmail-text-secondary);
+  line-height: 1.5;
+}
+
+.fmail-ws-settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fmail-ws-settings-value {
+  font: var(--fmail-font-ui-strong);
+  font-weight: 500;
+  color: var(--fmail-text);
+}
+
+.fmail-ws-settings-dir-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fmail-ws-settings-path {
+  padding: 4px 8px;
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-surface-subtle);
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  font-family: var(--fmail-font-mono);
+  font-size: 11px;
+  color: var(--fmail-text-secondary);
+  word-break: break-all;
+}
+
+.fmail-ws-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--fmail-font-meta);
+  font-weight: 500;
+  color: var(--fmail-text);
+  cursor: pointer;
+}
+
+.fmail-ws-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fmail-accent-fg);
+  margin-right: 4px;
+}
+
+@media (max-width: 920px) {
+  .fmail-embedded-chat-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 1050;
+    background: var(--fmail-backdrop);
+  }
+
+  .fmail-embedded-chat-pane {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(92%, 420px);
+    min-width: 0;
+    max-width: 420px;
+    z-index: 1100;
+    box-shadow: var(--fmail-shadow);
+  }
+
+  .fmail-embedded-chat-resizer {
+    display: none;
+  }
+}

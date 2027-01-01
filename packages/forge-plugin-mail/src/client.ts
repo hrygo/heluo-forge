@@ -22,6 +22,11 @@ import { GlobalToast } from './ui/GlobalToast.tsx';
 import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import {
+  MAIL_CREATE_TODO_ACTION,
+  MailActionCardBody,
+  type MailActionCardBodyProps,
+} from './ui/MailActionCardBody.tsx';
+import {
   createMailAuthTurnDefinition,
   MAIL_AUTH_TURN_KEY,
   MailAuthTurnCard,
@@ -77,13 +82,20 @@ import {
   type ChatSendCardState,
   type HandoffGuidance,
   type MailContextMenuDispatch,
+  type MailEmbeddedChatBridge,
+  type MailEmbeddedChatState,
   type MailHandoffPayload,
   type MailLinkedContext,
   type MailListItem,
+  type MailMessageSessionLink,
   type MailPendingNavigation,
+  type MailReferenceInsert,
+  type MailSessionReference,
   type MailSharedStore,
   type MailShortcutCatalogEntry,
   type MailStoreSnapshot,
+  type MailWorkspaceSessionSummary,
+  type MailWorkspaceStatus,
   type RightPaneTarget,
 } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
@@ -111,6 +123,8 @@ export const MAIL_DOCK_ID = 'forge-mail-dock';
 export const HEADER_UTILITY_ID = 'forge-mail-companion';
 export const ASSISTANT_ACTIONS_ID = 'forge-mail-assistant-actions';
 export const MAIL_REF_ICON_SLOT = 'conversation.input.reference.icon';
+export const MAIL_EMBEDDED_CONVERSATION_SLOT = 'forge.mail.embedded.conversation';
+export const MAIL_WORKSPACE_MARK_SLOT = 'conversation.hero.workspace.mark';
 export const MAIL_LOCALE_NS = 'forge-mail';
 export const MAIL_LOCALE_DICT = {
   zh: {
@@ -164,9 +178,13 @@ export function createMailStore(
     openRightPane?: (target: RightPaneTarget, sessionId?: string | null) => boolean;
     getActiveSessionId?: () => string | null;
     toggleRightPane?: (sessionId?: string | null) => boolean;
-    handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
-    handoffToSession?: (payload: MailHandoffPayload) => Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+    handoffToChatDraft?: (
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) => Promise<'draft' | 'clipboard' | 'unavailable'>;
+    handoffToSession?: (payload: MailHandoffPayload) => Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'>;
     consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
+    editMailWorkspaceProject?: (workspaceId: string) => boolean;
+    onEmbeddedChatTeardown?: () => void;
     resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
     openMessageContextMenu?: (item: MailListItem, point: { x: number; y: number }) => boolean;
     registerContextMenuDispatcher?: (dispatch: MailContextMenuDispatch | null) => () => void;
@@ -174,6 +192,22 @@ export function createMailStore(
   } = {},
 ): MailSharedStore {
   const fallbackHandoffStore = createSessionHandoffStore<MailHandoffPayload>();
+  const emptyEmbeddedChatState: MailEmbeddedChatState = {
+    open: false,
+    sessionId: null,
+    workspaceId: null,
+    workspaceTitle: '小原邮件WS',
+    linkedMessageId: null,
+    linkedFolderId: null,
+    linkedSubject: null,
+    pendingPrompt: null,
+    pendingShortPrompt: null,
+    pendingReference: null,
+    pendingPromptNonce: 0,
+    resumed: false,
+    status: 'idle',
+    error: null,
+  };
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
@@ -197,6 +231,8 @@ export function createMailStore(
     rightPaneOpenBySession: {},
     chatSendCard: null,
     chatSendCardBySession: {},
+    mailWorkspace: null,
+    embeddedChat: { ...emptyEmbeddedChatState },
   };
   const listeners = new Set<() => void>();
   const emptySessionState = {
@@ -210,6 +246,8 @@ export function createMailStore(
     rightPaneOpenBySession: {} as Record<string, boolean>,
     chatSendCard: null as ChatSendCardState | null,
     chatSendCardBySession: {} as Record<string, ChatSendCardState>,
+    mailWorkspace: null as MailWorkspaceStatus | null,
+    embeddedChat: { ...emptyEmbeddedChatState },
   };
   const normSid = (sid: string | null | undefined): string | null => (
     typeof sid === 'string' && sid.trim() ? sid.trim() : null
@@ -252,6 +290,7 @@ export function createMailStore(
   function applyApiErrorState(code: string, details?: Record<string, unknown>) {
     if (code === 'IAM_DENIED') {
       abortInFlightRequests();
+      hooks.onEmbeddedChatTeardown?.();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -479,6 +518,7 @@ export function createMailStore(
       const nextAccess = resolveMailAccess({ iamDenied: false, bootstrap: res.data });
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
       if (!nextAccess.canBrowseLocal || accountChanged) {
+        hooks.onEmbeddedChatTeardown?.();
         fallbackHandoffStore.clear();
         if (accountChanged) purgeMailBrowserStorage(prevAccountId);
         if (!nextAccess.canBrowseLocal) purgeMailBrowserStorage(null);
@@ -536,6 +576,7 @@ export function createMailStore(
         return;
       }
       if (isHardUnavailable) {
+        hooks.onEmbeddedChatTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -833,10 +874,13 @@ export function createMailStore(
       }
       emit({ handoffGuidance: next });
     },
-    async handoffToChatDraft(text: string) {
+    async handoffToChatDraft(
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) {
       if (typeof hooks.handoffToChatDraft === 'function') {
-        return hooks.handoffToChatDraft(text);
+        return hooks.handoffToChatDraft(input);
       }
+      const text = typeof input === 'string' ? input : String(input?.prompt ?? '');
       return writeComposerDraft(null, text);
     },
     async handoffToSession(payload: MailHandoffPayload) {
@@ -847,6 +891,128 @@ export function createMailStore(
       fallbackHandoffStore.register(NEXT_SESSION_HANDOFF_KEY, payload);
       if (payload.guidanceText) emit({ handoffGuidance: { text: payload.guidanceText, ...(payload.messageId ? { messageId: payload.messageId } : {}), ...(payload.folderId ? { folderId: payload.folderId } : {}) } });
       return writeComposerDraft(null, payload.prompt);
+    },
+    async refreshMailWorkspace() {
+      const res = await apiFetch<MailWorkspaceStatus>('/workspace');
+      if (!res.ok) return null;
+      emit({
+        mailWorkspace: res.data,
+        embeddedChat: {
+          ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
+          workspaceId: res.data.workspaceId,
+          workspaceTitle: res.data.title || '小原邮件WS',
+          ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
+        },
+      });
+      return res.data;
+    },
+    async ensureMailWorkspace() {
+      const res = await apiFetch<MailWorkspaceStatus>('/workspace/ensure', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return null;
+      emit({
+        mailWorkspace: res.data,
+        embeddedChat: {
+          ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
+          workspaceId: res.data.workspaceId,
+          workspaceTitle: res.data.title || '小原邮件WS',
+          ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
+        },
+      });
+      return res.data;
+    },
+    async recreateMailWorkspace() {
+      const res = await apiFetch<MailWorkspaceStatus>('/workspace/recreate', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return null;
+      emit({
+        mailWorkspace: res.data,
+        embeddedChat: {
+          ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
+          workspaceId: res.data.workspaceId,
+          workspaceTitle: res.data.title || '小原邮件WS',
+          status: res.data.status === 'ready' ? 'idle' : 'unavailable',
+          error: null,
+        },
+      });
+      return res.data;
+    },
+    async openMailWorkspaceDirectory() {
+      const res = await apiFetch<{ ok: boolean }>('/workspace/open-directory', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      return res.ok && res.data.ok === true;
+    },
+    editMailWorkspaceProject(workspaceId) {
+      const targetId = normSid(workspaceId) ?? normSid(snapshot.mailWorkspace?.workspaceId);
+      if (!targetId || typeof hooks.editMailWorkspaceProject !== 'function') return false;
+      return hooks.editMailWorkspaceProject(targetId);
+    },
+    async getMessageSessionLink(messageId: string) {
+      const mid = typeof messageId === 'string' ? messageId.trim() : '';
+      if (!mid) return null;
+      const res = await apiFetch<{ item: MailMessageSessionLink | null }>(`/workspace/sessions?messageId=${encodeURIComponent(mid)}`);
+      return res.ok ? (res.data.item ?? null) : null;
+    },
+    async bindMessageSessionLink(input) {
+      const res = await apiFetch<{ item: MailMessageSessionLink }>('/workspace/sessions', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      return res.ok ? (res.data.item ?? null) : null;
+    },
+    setEmbeddedChatOpen(open) {
+      const next = Boolean(open);
+      const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
+      if (!next) hooks.onEmbeddedChatTeardown?.();
+      emit({ embeddedChat: { ...cur, open: next } });
+    },
+    setEmbeddedChatState(patch) {
+      const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
+      emit({ embeddedChat: { ...cur, ...patch } });
+    },
+    closeEmbeddedChat() {
+      hooks.onEmbeddedChatTeardown?.();
+      const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
+      emit({ embeddedChat: { ...cur, open: false } });
+    },
+    updateEmbeddedLinkedContext(linkedCtx) {
+      const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
+      if (!linkedCtx) {
+        emit({
+          embeddedChat: {
+            ...cur,
+            linkedMessageId: null,
+            linkedFolderId: null,
+            linkedSubject: null,
+          },
+        });
+        return;
+      }
+      emit({
+        embeddedChat: {
+          ...cur,
+          linkedMessageId: linkedCtx.messageId,
+          linkedFolderId: linkedCtx.folderId ?? null,
+          linkedSubject: linkedCtx.subject,
+        },
+      });
+    },
+    clearEmbeddedLinkedContext() {
+      const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
+      emit({
+        embeddedChat: {
+          ...cur,
+          linkedMessageId: null,
+          linkedFolderId: null,
+          linkedSubject: null,
+        },
+      });
     },
     claimSessionHandoff(sessionId) {
       const sid = normSid(sessionId);
@@ -991,6 +1157,7 @@ interface SlotRegistrationOptions {
   key?: string;
   order?: number;
   label?: string | (() => string);
+  children?: Record<string, { kind: 'single' | 'list' | 'keyed' | 'chain' | 'hoc'; scope: string }>;
   inject?: (sessionId: string) => Record<string, unknown>;
 }
 
@@ -1072,6 +1239,8 @@ export function apply(ctx: SlotContext): void {
     focus?: () => unknown;
     captureInsertion?: () => unknown;
     insertText?: (text: string, span: unknown) => boolean;
+    addReferences?: (refs: MailReferenceInsert[]) => boolean;
+    actions?: ComposerInputFace;
     requestDraftInitialization?: (p: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
   };
   let conversationRef: {
@@ -1085,7 +1254,34 @@ export function apply(ctx: SlotContext): void {
     getActiveSessionId?: () => string | null;
     activeSessionId?: string | null;
     binding?: (sid: string) => { ctx?: unknown } | null | undefined;
+    scope?: (sid: string) => { get?: (name: string) => unknown } | null | undefined;
+    retain?: (sid: string, options?: { source?: string }) => MailSessionReference;
+    create?: (request: { workspaceId?: string; sessionId?: string }) => Promise<string>;
+    list?: {
+      getSnapshot?: () => {
+        ids?: string[];
+        byId?: Record<string, { id?: string; title?: string; blank?: boolean; updatedAt?: string; running?: boolean }>;
+      };
+      subscribe?: (listener: () => void) => (() => void) | void;
+    };
   } | null = null;
+  let activeEmbeddedRef: MailSessionReference | null = null;
+  const releasedEmbeddedRefs = new WeakSet<MailSessionReference>();
+  const releaseActiveEmbeddedRef = (target?: MailSessionReference | null) => {
+    const held = target ?? activeEmbeddedRef;
+    if (!target || target === activeEmbeddedRef) {
+      activeEmbeddedRef = null;
+    }
+    if (!held || typeof held.release !== 'function' || releasedEmbeddedRefs.has(held)) return;
+    releasedEmbeddedRefs.add(held);
+    try {
+      held.release();
+    } catch {
+      // Ignore already-released session handle.
+    }
+  };
+  let embeddedSlotReady = false;
+  let embeddedHostProvidersReady = false;
   let sidebarRightRef: {
     mounted?: { getSnapshot?: () => string | undefined | null; subscribe?: (cb: () => void) => (() => void) | void };
     openTabs?: { getSnapshot?: () => unknown; subscribe?: (cb: () => void) => (() => void) | void };
@@ -1111,15 +1307,24 @@ export function apply(ctx: SlotContext): void {
     activeWorkspaceId?: string | null;
     getActiveWorkspaceId?: () => string | null;
     current?: { id?: string | null; workspaceId?: string | null } | null;
-    list?: (() => Array<{ id?: string | null; workspaceId?: string | null; sessionIds?: string[] }>) | {
+    environments?: {
+      getSnapshot?: () => Array<{ environmentId?: string; resources?: Array<{ kind?: string; path?: string }> }>;
+      subscribe?: (listener: () => void) => (() => void) | void;
+    };
+    list?: (() => Array<{ id?: string | null; workspaceId?: string | null; title?: string; defaultEnvironmentId?: string; path?: string; sessionIds?: string[] }>) | {
       getSnapshot?: () => {
-        items?: Array<{ id?: string | null; workspaceId?: string | null; sessionIds?: string[] }>;
+        items?: Array<{ id?: string | null; workspaceId?: string | null; title?: string; defaultEnvironmentId?: string; path?: string; sessionIds?: string[] }>;
+        archivedSessionIds?: string[];
       };
+      subscribe?: (listener: () => void) => (() => void) | void;
     };
   } | null = null;
   let uiWorkspaceRef: {
     openWorkspace?: (workspaceId: string, beforeOpen?: (sessionId?: string) => unknown, options?: Record<string, unknown>) => unknown;
     startSession?: (workspaceId?: string, options?: Record<string, unknown>) => unknown;
+    connectWorkspace?: (workspaceId: string, options?: Record<string, unknown>) => Promise<string>;
+    openSession?: (sessionId: string) => void;
+    editProject?: (workspaceId: string) => void;
   } | null = null;
   const turnMetaById = new Map<string, { text: string; isMailRelated: boolean }>();
   const TURN_META_CAP = 200;
@@ -1148,10 +1353,18 @@ export function apply(ctx: SlotContext): void {
   let commandUiRef: { register?: (contribution: unknown) => (() => void) | void } | null = null;
   let contextMenusRef: HostContextMenusService | null = null;
   let shortcutsRef: HostShortcutsService | null = null;
+  let actionCardsRef: {
+    register?: (entry: {
+      action: string;
+      locale?: string;
+      Body: React.ComponentType<MailActionCardBodyProps>;
+    }) => (() => void) | void;
+  } | null = null;
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
   let contextMenuDisposer: (() => void) | null = null;
   let shortcutsDisposer: (() => void) | null = null;
+  let actionCardDisposer: (() => void) | null = null;
   let contextMenuDispatcher: MailContextMenuDispatch | null = null;
   let currentActivePanelId: string | null = null;
   const rightPaneDisposers: Array<() => void> = [];
@@ -1219,15 +1432,75 @@ export function apply(ctx: SlotContext): void {
     return false;
   };
 
-  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
-  const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
-    const payload = String(text ?? '');
-    if (!payload) return 'unavailable';
-    try {
-      if (tryWriteFace(activeInputActions, payload)) {
+  const normalizeHandoffInput = (
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): { prompt: string; shortPrompt: string; reference: MailReferenceInsert | null } => {
+    if (typeof input === 'string') {
+      return { prompt: String(input ?? ''), shortPrompt: '', reference: null };
+    }
+    const prompt = String(input?.prompt ?? '');
+    const shortPrompt = typeof input?.shortPrompt === 'string' ? input.shortPrompt.trim() : '';
+    const ref = input?.reference && typeof input.reference.ref === 'string' && input.reference.ref
+      ? input.reference
+      : null;
+    return { prompt, shortPrompt, reference: ref };
+  };
+
+  /**
+   * Authoritative draft-only composer writer:
+   * When DSH exposes `addReferences`, inserts a native ReferenceChipNode plus
+   * concise prompt text (never raw email body, never calling `.submit()`).
+   * Otherwise writes the concise link+prompt fallback string.
+   */
+  const writeComposerReferenceAndPrompt = async (
+    target: ComposerInputFace | null | undefined,
+    spec: { prompt: string; shortPrompt: string; reference: MailReferenceInsert | null },
+  ): Promise<'draft' | 'unavailable'> => {
+    if (!target) return 'unavailable';
+    const actionFace = target.actions ?? target;
+    if (spec.reference && typeof target.addReferences === 'function') {
+      const inserted = target.addReferences([spec.reference]);
+      if (inserted === true) {
+        if (spec.shortPrompt) {
+          let wrote = false;
+          if (typeof actionFace.captureInsertion === 'function' && typeof actionFace.insertText === 'function') {
+            const span = actionFace.captureInsertion();
+            wrote = actionFace.insertText(spec.shortPrompt, span) === true;
+          }
+          if (!wrote && typeof actionFace.requestDraftInitialization === 'function') {
+            actionFace.requestDraftInitialization({ prompt: spec.shortPrompt, whenDraftExists: 'append' });
+            wrote = true;
+          }
+          if (!wrote) {
+            await writeComposerDraft(actionFace, spec.shortPrompt, { whenDraftExists: 'append', clipboard: null });
+          }
+        }
+        if (typeof actionFace.persistDraft === 'function') actionFace.persistDraft();
+        if (typeof target.focus === 'function') target.focus();
+        else if (typeof actionFace.focus === 'function') actionFace.focus();
         return 'draft';
       }
-      const inputSvc = conversationRef?.input;
+    }
+    const fallbackText = spec.prompt || spec.shortPrompt;
+    if (!fallbackText) return 'unavailable';
+    if (tryWriteFace(actionFace, fallbackText)) return 'draft';
+    const outcome = await writeComposerDraft(actionFace, fallbackText, { whenDraftExists: 'append', clipboard: null });
+    if (outcome === 'draft') {
+      if (typeof target.focus === 'function') target.focus();
+      else if (typeof actionFace.focus === 'function') actionFace.focus();
+      return 'draft';
+    }
+    return 'unavailable';
+  };
+
+  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
+  const handoffToChatDraft = async (
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+    const spec = normalizeHandoffInput(input);
+    const payload = spec.prompt || spec.shortPrompt;
+    if (!payload && !spec.reference) return 'unavailable';
+    try {
       const liveHostSid = typeof sessionsRef?.getActiveSessionId === 'function'
         ? sessionsRef.getActiveSessionId()
         : (sessionsRef?.activeSessionId ?? null);
@@ -1235,11 +1508,25 @@ export function apply(ctx: SlotContext): void {
         ?? sidebarRightRef?.mounted?.getSnapshot?.()
         ?? liveHostSid
         ?? lastCapsuleSessionId;
+      const inputSvc = conversationRef?.input;
+      // Prefer native ReferenceChipNode insertion via SessionInputShell when handing off an email reference.
+      if (spec.reference && inputSvc && activeSid) {
+        const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
+        if (binding?.ctx && typeof inputSvc.for === 'function') {
+          const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
+            return 'draft';
+          }
+        }
+      }
+      if (activeInputActions && (await writeComposerReferenceAndPrompt(activeInputActions, spec)) === 'draft') {
+        return 'draft';
+      }
       if (inputSvc && activeSid) {
         const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
         if (binding?.ctx && typeof inputSvc.for === 'function') {
           const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
-          if (tryWriteFace(boundFace, payload)) {
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
             return 'draft';
           }
         }
@@ -1254,7 +1541,7 @@ export function apply(ctx: SlotContext): void {
         }
         if (typeof inputSvc.for === 'function') {
           const target = inputSvc.for(activeSid) as ComposerInputFace | null;
-          if (tryWriteFace(target, payload)) {
+          if ((await writeComposerReferenceAndPrompt(target, spec)) === 'draft') {
             return 'draft';
           }
           if (target && typeof target.requestDraftInitialization === 'function') {
@@ -1305,32 +1592,6 @@ export function apply(ctx: SlotContext): void {
     }
   };
 
-  const findOpenMailTabId = (sid: string): string | null => {
-    try {
-      const entries = sidebarRightRef?.openTabs?.getSnapshot?.();
-      if (!Array.isArray(entries)) return null;
-      for (const entry of entries) {
-        if (!entry || typeof entry !== 'object') continue;
-        const rec = entry as { sessionId?: unknown; kind?: unknown; tabId?: unknown };
-        if (rec.sessionId === sid && rec.kind === MAIN_PANEL_KEY && typeof rec.tabId === 'string' && rec.tabId) {
-          return rec.tabId;
-        }
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  };
-
-  const readFlashSerial = (sid: string): number | null => {
-    try {
-      const serial = sidebarRightRef?.flashOf?.(sid)?.getSnapshot?.()?.serial;
-      return typeof serial === 'number' && Number.isFinite(serial) ? serial : null;
-    } catch {
-      return null;
-    }
-  };
-
   const openRightPaneHook = (_target?: unknown, sessionId?: string | null): boolean => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) {
       return false;
@@ -1340,27 +1601,13 @@ export function apply(ctx: SlotContext): void {
       const reqSid = normHostSid(sessionId);
       if (reqSid && reqSid !== onScreenSid) {
         if (typeof sidebarRightRef.openTabIn !== 'function') return false;
-        const beforeTabId = findOpenMailTabId(reqSid);
-        const beforeFlash = readFlashSerial(reqSid);
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
         if (typeof tabId === 'string' && tabId) {
           openedTabIdBySession.set(reqSid, tabId);
           store.setRightPaneOpen?.(true, reqSid);
           return true;
         }
-        // Hosts exposing isShowingIn return TabId | undefined authoritatively; undefined means not adopted.
-        if (typeof sidebarRightRef.isShowingIn === 'function') return false;
-        // Older hosts whose openTabIn returns void confirm synchronous store commit via openTabs / flashOf.
-        const afterTabId = findOpenMailTabId(reqSid);
-        if (!afterTabId) return false;
-        const newlyOpened = beforeTabId === null || afterTabId !== beforeTabId;
-        const afterFlash = readFlashSerial(reqSid);
-        const flashAdvanced = afterFlash !== null && (beforeFlash === null ? afterFlash > 0 : afterFlash > beforeFlash);
-        const knownAdoptedInWindow = openedTabIdBySession.get(reqSid) === afterTabId;
-        if (!newlyOpened && !flashAdvanced && !knownAdoptedInWindow) return false;
-        openedTabIdBySession.set(reqSid, afterTabId);
-        store.setRightPaneOpen?.(true, reqSid);
-        return true;
+        return false;
       }
       if (typeof sidebarRightRef.openTab !== 'function') return false;
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
@@ -1453,29 +1700,27 @@ export function apply(ctx: SlotContext): void {
     return null;
   };
 
-  const writeDraftToSessionId = async (targetSid: string | null, prompt: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+  const writeDraftToSessionId = async (
+    targetSid: string | null,
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'clipboard' | 'unavailable'> => {
     if (!targetSid) return 'unavailable';
+    const spec = normalizeHandoffInput(input);
     const inputSvc = conversationRef?.input;
     if (!inputSvc) return 'unavailable';
     try {
       const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(targetSid) : null;
       if (binding?.ctx && typeof inputSvc.for === 'function') {
         const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
-        if (boundFace) {
-          const outcome = await writeComposerDraft(boundFace, prompt, { whenDraftExists: 'append', clipboard: null });
-          if (outcome === 'draft') return 'draft';
-        }
+        if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') return 'draft';
       }
       if (binding && typeof inputSvc.requestDraftInitialization === 'function') {
-        const res = inputSvc.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' });
+        const res = inputSvc.requestDraftInitialization(binding, { prompt: spec.prompt, whenDraftExists: 'append' });
         if (res !== 'blocked') return 'draft';
       }
       if (typeof inputSvc.for === 'function') {
         const face = inputSvc.for(targetSid) as ComposerInputFace | null;
-        if (face) {
-          const outcome = await writeComposerDraft(face, prompt, { whenDraftExists: 'append', clipboard: null });
-          if (outcome === 'draft') return 'draft';
-        }
+        if ((await writeComposerReferenceAndPrompt(face, spec)) === 'draft') return 'draft';
       }
     } catch {
       // Ignore draft write error on unmounted session.
@@ -1483,13 +1728,290 @@ export function apply(ctx: SlotContext): void {
     return 'unavailable';
   };
 
-  // Cross-session handoff (P13 generic payload + R7 draft-only, strictly zero auto-send).
+  const readWorkspaceListSnapshot = () => {
+    const listVal = workspacesRef?.list;
+    if (!listVal) return { items: [], archivedSessionIds: [] as string[] };
+    if (typeof listVal === 'function') {
+      const items = listVal();
+      return { items: Array.isArray(items) ? items : [], archivedSessionIds: [] as string[] };
+    }
+    const snap = listVal.getSnapshot?.();
+    return {
+      items: Array.isArray(snap?.items) ? snap.items : [],
+      archivedSessionIds: Array.isArray(snap?.archivedSessionIds) ? snap.archivedSessionIds : [],
+    };
+  };
+
+  const embeddedChatBridge: MailEmbeddedChatBridge = {
+    isAvailable() {
+      return Boolean(
+        embeddedSlotReady
+        && embeddedHostProvidersReady
+        && typeof sessionsRef?.retain === 'function'
+        && (typeof uiWorkspaceRef?.connectWorkspace === 'function' || typeof sessionsRef?.create === 'function'),
+      );
+    },
+    retainSession(sessionId: string) {
+      if (typeof sessionsRef?.retain !== 'function') {
+        throw new Error('session retain unavailable');
+      }
+      if (activeEmbeddedRef?.sessionId === sessionId && !releasedEmbeddedRefs.has(activeEmbeddedRef)) {
+        return activeEmbeddedRef;
+      }
+      releaseActiveEmbeddedRef();
+      const retained = sessionsRef.retain(sessionId, { source: 'forgeMail' });
+      activeEmbeddedRef = retained;
+      return retained;
+    },
+    releaseActiveSession: releaseActiveEmbeddedRef,
+    async connectWorkspace(workspaceId: string) {
+      if (typeof uiWorkspaceRef?.connectWorkspace === 'function') {
+        return await uiWorkspaceRef.connectWorkspace(workspaceId);
+      }
+      if (typeof sessionsRef?.create === 'function') {
+        return await sessionsRef.create({ workspaceId });
+      }
+      throw new Error('workspace connect unavailable');
+    },
+    async createSession(workspaceId: string) {
+      if (typeof sessionsRef?.create === 'function') {
+        return await sessionsRef.create({ workspaceId });
+      }
+      if (typeof uiWorkspaceRef?.connectWorkspace === 'function') {
+        return await uiWorkspaceRef.connectWorkspace(workspaceId);
+      }
+      throw new Error('session create unavailable');
+    },
+    openInMain(sessionId: string) {
+      if (typeof uiWorkspaceRef?.openSession !== 'function') return false;
+      try {
+        uiWorkspaceRef.openSession(sessionId);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    editWorkspace(workspaceId: string) {
+      if (typeof uiWorkspaceRef?.editProject !== 'function') return false;
+      try {
+        uiWorkspaceRef.editProject(workspaceId);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    listWorkspaceSessions(workspaceId: string): MailWorkspaceSessionSummary[] {
+      const wsSnap = readWorkspaceListSnapshot();
+      const ws = wsSnap.items.find((item) => (item?.workspaceId ?? item?.id) === workspaceId);
+      if (!ws || !Array.isArray(ws.sessionIds)) return [];
+      const archived = new Set(wsSnap.archivedSessionIds);
+      const sessSnap = sessionsRef?.list?.getSnapshot?.();
+      const byId = sessSnap?.byId ?? {};
+      const out: MailWorkspaceSessionSummary[] = [];
+      for (const sid of ws.sessionIds) {
+        if (!sid || archived.has(sid)) continue;
+        const meta = byId[sid];
+        out.push({
+          sessionId: sid,
+          title: typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : (meta?.blank ? '新对话' : '邮件对话'),
+          blank: Boolean(meta?.blank),
+          updatedAt: typeof meta?.updatedAt === 'string' ? meta.updatedAt : null,
+          running: meta?.running === true,
+        });
+      }
+      return out;
+    },
+    getWorkspaceMeta(workspaceId: string) {
+      const wsSnap = readWorkspaceListSnapshot();
+      const ws = wsSnap.items.find((item) => (item?.workspaceId ?? item?.id) === workspaceId);
+      if (!ws) return null;
+      let directory: string | null = typeof ws.path === 'string' && ws.path ? ws.path : null;
+      const envId = ws.defaultEnvironmentId;
+      if (envId && typeof workspacesRef?.environments?.getSnapshot === 'function') {
+        const env = workspacesRef.environments.getSnapshot().find((item) => item?.environmentId === envId);
+        const firstPath = env?.resources?.[0]?.path;
+        if (typeof firstPath === 'string' && firstPath) directory = firstPath;
+      }
+      return {
+        title: typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : '小原邮件WS',
+        directory,
+      };
+    },
+    subscribeWorkspaceSessions(listener: () => void) {
+      const unsubs: Array<() => void> = [];
+      const listObj = workspacesRef?.list;
+      if (listObj && typeof listObj === 'object' && typeof listObj.subscribe === 'function') {
+        const u = listObj.subscribe(listener);
+        if (typeof u === 'function') unsubs.push(u);
+      }
+      if (typeof workspacesRef?.environments?.subscribe === 'function') {
+        const u = workspacesRef.environments.subscribe(listener);
+        if (typeof u === 'function') unsubs.push(u);
+      }
+      if (typeof sessionsRef?.list?.subscribe === 'function') {
+        const u = sessionsRef.list.subscribe(listener);
+        if (typeof u === 'function') unsubs.push(u);
+      }
+      return () => {
+        for (const u of unsubs.splice(0)) {
+          try { u(); } catch { /* ignore */ }
+        }
+      };
+    },
+    async fillSessionDraft(
+      reference: MailSessionReference,
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) {
+      const spec = normalizeHandoffInput(input);
+      if (!spec.prompt && !spec.shortPrompt && !spec.reference) return 'unavailable';
+      try {
+        if (reference.ready) await reference.ready;
+      } catch {
+        return 'unavailable';
+      }
+      const inputSvc = conversationRef?.input;
+      if (!inputSvc) return 'unavailable';
+      try {
+        const scope = typeof sessionsRef?.scope === 'function' ? sessionsRef.scope(reference.sessionId) : null;
+        const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(reference.sessionId) : null;
+        const convFromScope = scope?.get?.('conversation') as { input?: typeof inputSvc } | null | undefined;
+        const effectiveInput = convFromScope?.input ?? inputSvc;
+        if (scope && typeof effectiveInput.for === 'function') {
+          const face = effectiveInput.for(scope) as ComposerInputFace | null;
+          if ((await writeComposerReferenceAndPrompt(face, spec)) === 'draft') {
+            return 'draft';
+          }
+        }
+        if (binding?.ctx && typeof effectiveInput.for === 'function') {
+          const boundFace = effectiveInput.for(binding.ctx) as ComposerInputFace | null;
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
+            return 'draft';
+          }
+        }
+        if (binding && typeof effectiveInput.requestDraftInitialization === 'function') {
+          const res = effectiveInput.requestDraftInitialization(binding, {
+            prompt: spec.prompt || spec.shortPrompt,
+            whenDraftExists: 'append',
+          });
+          if (res !== 'blocked') {
+            if (scope && typeof effectiveInput.for === 'function') {
+              (effectiveInput.for(scope) as ComposerInputFace | null)?.focus?.();
+            }
+            return 'draft';
+          }
+        }
+      } catch {
+        // Fall through to unavailable when session scope is detached.
+      }
+      return 'unavailable';
+    },
+  };
+
+  // Cross-session handoff: prefer in-page embedded chat inside the mail panel (zero page jump),
+  // resuming the latest linked session for the same message unless `forceNewSession` is set.
   const handoffToSessionHook = async (
     payload: MailHandoffPayload,
-  ): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'> => {
+  ): Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'> => {
     const prompt = String(payload?.prompt ?? '');
     if (!prompt || store.getSnapshot().iamDenied) return 'unavailable';
     const clonedPayload: MailHandoffPayload = { ...payload, prompt };
+    const snap = store.getSnapshot();
+    const embeddedEnabled = snap.bootstrap?.settings?.embeddedChatEnabled !== false;
+    const inMailPanel = currentActivePanelId === MAIN_PANEL_KEY;
+    const isCleanMessage = Boolean(clonedPayload.messageId && clonedPayload.spamState !== 'spam');
+
+    if (inMailPanel && embeddedEnabled && embeddedChatBridge.isAvailable()) {
+      const wsStatus = await store.ensureMailWorkspace?.();
+      if (wsStatus?.status === 'deleted_by_user') {
+        const cur = store.getSnapshot().embeddedChat;
+        store.setEmbeddedChatState?.({
+          open: true,
+          status: 'recovery',
+          sessionId: null,
+          workspaceId: null,
+          workspaceTitle: wsStatus.title || '小原邮件WS',
+          linkedMessageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
+          linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
+          linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
+          pendingPrompt: prompt,
+          pendingShortPrompt: clonedPayload.shortPrompt ?? null,
+          pendingReference: clonedPayload.reference ?? null,
+          pendingPromptNonce: (cur?.pendingPromptNonce ?? 0) + 1,
+          resumed: false,
+          error: null,
+        });
+        return 'embedded';
+      }
+      if (wsStatus?.status === 'ready' && wsStatus.workspaceId) {
+        const workspaceId = wsStatus.workspaceId;
+        const liveMeta = embeddedChatBridge.getWorkspaceMeta(workspaceId);
+        const workspaceTitle = liveMeta?.title || wsStatus.title || '小原邮件WS';
+        const cur = store.getSnapshot().embeddedChat;
+        const nextNonce = (cur?.pendingPromptNonce ?? 0) + 1;
+        store.setEmbeddedChatState?.({
+          open: true,
+          status: 'loading',
+          workspaceId,
+          workspaceTitle,
+          linkedMessageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
+          linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
+          linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
+          error: null,
+        });
+
+        let targetSessionId: string | null = null;
+        let resumed = false;
+        if (isCleanMessage && clonedPayload.messageId && clonedPayload.forceNewSession !== true) {
+          const link = await store.getMessageSessionLink?.(clonedPayload.messageId);
+          if (link?.sessionId) {
+            const wsSessions = embeddedChatBridge.listWorkspaceSessions(workspaceId);
+            if (wsSessions.some((s) => s.sessionId === link.sessionId)) {
+              targetSessionId = link.sessionId;
+              resumed = true;
+            }
+          }
+        }
+        try {
+          if (!targetSessionId) {
+            targetSessionId = clonedPayload.forceNewSession === true
+              ? await embeddedChatBridge.createSession(workspaceId)
+              : await embeddedChatBridge.connectWorkspace(workspaceId);
+            if (isCleanMessage && clonedPayload.messageId && targetSessionId) {
+              void store.bindMessageSessionLink?.({
+                messageId: clonedPayload.messageId,
+                sessionId: targetSessionId,
+                workspaceId,
+                subjectSnapshot: clonedPayload.subject || '',
+              });
+            }
+          }
+          store.setEmbeddedChatState?.({
+            open: true,
+            sessionId: targetSessionId,
+            workspaceId,
+            workspaceTitle,
+            linkedMessageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
+            linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
+            linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
+            pendingPrompt: prompt,
+            pendingShortPrompt: clonedPayload.shortPrompt ?? null,
+            pendingReference: clonedPayload.reference ?? null,
+            pendingPromptNonce: nextNonce,
+            resumed,
+            status: 'ready',
+            error: null,
+          });
+          return 'embedded';
+        } catch {
+          store.setEmbeddedChatState?.({
+            open: true,
+            status: 'error',
+            error: '无法打开小原邮件默认工作区会话，请重试。',
+          });
+        }
+      }
+    }
+
     const guidanceText = clonedPayload.guidanceText || '已在新对话填入邮件分析草稿 · 请确认后发送';
     const bindSessionState = (sid: string | null) => {
       if (clonedPayload.messageId && clonedPayload.spamState !== 'spam') {
@@ -1512,7 +2034,16 @@ export function apply(ctx: SlotContext): void {
       }, sid);
     };
 
-    const workspaceId = resolveActiveWorkspaceId();
+    let workspaceId = store.getSnapshot().mailWorkspace?.status === 'ready'
+      ? store.getSnapshot().mailWorkspace?.workspaceId ?? null
+      : null;
+    if (!workspaceId && store.ensureMailWorkspace) {
+      const wsStatus = await store.ensureMailWorkspace();
+      if (wsStatus?.status === 'ready' && wsStatus.workspaceId) {
+        workspaceId = wsStatus.workspaceId;
+      }
+    }
+    if (!workspaceId) workspaceId = resolveActiveWorkspaceId();
     if (uiWorkspaceRef && workspaceId && typeof uiWorkspaceRef.openWorkspace === 'function') {
       try {
         let capturedSid: string | null = null;
@@ -1534,7 +2065,11 @@ export function apply(ctx: SlotContext): void {
         }
         if (!effectiveSid) bindSessionState(null);
         if (effectiveSid) {
-          await writeDraftToSessionId(effectiveSid, prompt);
+          await writeDraftToSessionId(effectiveSid, {
+            prompt,
+            shortPrompt: clonedPayload.shortPrompt,
+            reference: clonedPayload.reference ?? null,
+          });
         }
         return 'session';
       } catch {
@@ -1562,7 +2097,11 @@ export function apply(ctx: SlotContext): void {
         // Fall through to current-session draft fallback.
       }
     }
-    const fallbackOutcome = await handoffToChatDraft(prompt);
+    const fallbackOutcome = await handoffToChatDraft({
+      prompt,
+      shortPrompt: clonedPayload.shortPrompt,
+      reference: clonedPayload.reference ?? null,
+    });
     if (fallbackOutcome === 'draft') {
       bindSessionState(activeSessionIdFromCapsule ?? lastCapsuleSessionId ?? null);
     }
@@ -1715,6 +2254,8 @@ export function apply(ctx: SlotContext): void {
     handoffToChatDraft,
     handoffToSession: handoffToSessionHook,
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
+    editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
+    onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== 'function') {
@@ -1753,6 +2294,7 @@ export function apply(ctx: SlotContext): void {
   const cleanupListeners: Array<() => void> = [
     store.subscribe(() => {
       if (store.getSnapshot().iamDenied) {
+        releaseActiveEmbeddedRef();
         activeInputActions = null;
         activeSessionIdFromCapsule = null;
         lastCapsuleSessionId = null;
@@ -2025,6 +2567,36 @@ export function apply(ctx: SlotContext): void {
       } catch {
         // Ignore shortcut disposal errors.
       }
+    }
+  }
+
+  function disposeActionCard(): void {
+    const fn = actionCardDisposer;
+    actionCardDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore action card disposal errors.
+      }
+    }
+  }
+
+  function syncActionCardRegistration(): void {
+    if (!mounted || disposed || !actionCardsRef || typeof actionCardsRef.register !== 'function') {
+      disposeActionCard();
+      return;
+    }
+    if (actionCardDisposer) return;
+    try {
+      const dispose = actionCardsRef.register({
+        action: MAIL_CREATE_TODO_ACTION,
+        locale: MAIL_LOCALE_NS,
+        Body: (props: MailActionCardBodyProps) => React.createElement(MailActionCardBody, { ...props, store }),
+      });
+      actionCardDisposer = typeof dispose === 'function' ? dispose : () => {};
+    } catch {
+      actionCardDisposer = null;
     }
   }
 
@@ -2392,6 +2964,22 @@ export function apply(ctx: SlotContext): void {
     } catch {
       // Optional shortcuts service unavailable.
     }
+    try {
+      const disposeActionCardsSvc = ctx.inject(['actionCards'], (scope) => {
+        const owned = (scope as unknown as { actionCards?: typeof actionCardsRef })?.actionCards ?? null;
+        actionCardsRef = owned;
+        syncActionCardRegistration();
+        return () => {
+          if (actionCardsRef === owned) {
+            actionCardsRef = null;
+            disposeActionCard();
+          }
+        };
+      });
+      if (typeof disposeActionCardsSvc === 'function') cleanupListeners.push(disposeActionCardsSvc as () => void);
+    } catch {
+      // Optional actionCards service unavailable.
+    }
   }
 
   function MailIcon({ size = 16 }: { size?: number; active?: boolean }) {
@@ -2447,6 +3035,8 @@ export function apply(ctx: SlotContext): void {
     useContextMenu?: () => {
       getTriggerProps?: (target: unknown, handlers?: Record<string, unknown>) => Record<string, unknown>;
     };
+    SessionProvider?: React.ComponentType<{ session: MailSessionReference; children?: React.ReactNode }>;
+    renderSlot?: (name: string, props?: Record<string, unknown>) => React.ReactNode;
   }) {
     const activePanelId = typeof props?.usePanelInfo === 'function'
       ? props.usePanelInfo((info) => info.activePanelId)
@@ -2454,6 +3044,13 @@ export function apply(ctx: SlotContext): void {
     const active = typeof props?.usePanelInfo === 'function'
       ? activePanelId === MAIN_PANEL_KEY
       : true;
+    const hasEmbeddedProviders = Boolean(props?.SessionProvider && props?.renderSlot);
+    React.useEffect(() => {
+      embeddedHostProvidersReady = hasEmbeddedProviders;
+      return () => {
+        embeddedHostProvidersReady = false;
+      };
+    }, [hasEmbeddedProviders]);
     const [settingsOpener, setSettingsOpener] = React.useState<(() => void) | undefined>(() => {
       const opener = getSettingsOpener();
       return opener ? () => opener(MAIN_PANEL_KEY) : undefined;
@@ -2483,7 +3080,92 @@ export function apply(ctx: SlotContext): void {
         panelActive: active,
         onOpenSettings: settingsOpener,
         useContextMenu: props?.useContextMenu,
+        SessionProvider: props?.SessionProvider,
+        renderSlot: props?.renderSlot,
+        embeddedChatBridge,
       }),
+    );
+  }
+
+  function MailEmbeddedChatView(viewProps: {
+    renderSlot?: (name: string, props?: Record<string, unknown>) => React.ReactNode;
+  }) {
+    return typeof viewProps?.renderSlot === 'function'
+      ? viewProps.renderSlot('conversation.session', { view: 'chat' })
+      : null;
+  }
+
+  function MailEmbeddedConversationEntry(props: {
+    sessionId?: string;
+    useSession?: (selector: (s: { blank?: boolean; awaitingFirstTurn?: boolean; running?: boolean; promptAttempted?: boolean; openState?: string }) => unknown) => {
+      blank?: boolean;
+      awaitingFirstTurn?: boolean;
+      running?: boolean;
+      promptAttempted?: boolean;
+      openState?: string;
+    };
+    useConversation?: (selector: (c: { activeTargets?: { size?: number } }) => unknown) => { activeTargets?: { size?: number } };
+    useSessions?: (selector: (s: { byId?: Record<string, { blank?: boolean }> }) => boolean | undefined) => boolean | undefined;
+    renderFactorySlot?: (
+      name: string,
+      input: Record<string, unknown>,
+      options?: { slots?: Record<string, React.ComponentType<any>> },
+    ) => React.ReactNode;
+    headline?: string;
+    onWorkspaceSelected?: (workspaceId: string, adopt: (sessionId: string) => void) => Promise<void> | void;
+  }) {
+    const session = typeof props?.useSession === 'function'
+      ? props.useSession((value) => value)
+      : { blank: true, openState: 'open' };
+    const conversation = typeof props?.useConversation === 'function'
+      ? props.useConversation((value) => value)
+      : { activeTargets: { size: 0 } };
+    const blankSummary = typeof props?.useSessions === 'function' && props.sessionId
+      ? props.useSessions((state) => state?.byId?.[props.sessionId!]?.blank)
+      : undefined;
+    const active = (conversation?.activeTargets?.size ?? 0) > 0
+      || (!session?.blank && !session?.awaitingFirstTurn)
+      || session?.running === true;
+    const settling = !active && !session?.promptAttempted && session?.openState === 'loading' && blankSummary !== true;
+    const hero = !active && !session?.promptAttempted && (session?.openState === 'open' || blankSummary === true);
+    const phase = settling ? 'settling' : (hero ? 'hero' : 'active');
+    if (typeof props?.renderFactorySlot !== 'function') return null;
+    return React.createElement(
+      'div',
+      {
+        className: 'fmail-embedded-conversation-slot',
+        'data-fmail-embedded-session': props.sessionId ?? '',
+        'data-fmail-embedded-phase': phase,
+      },
+      props.renderFactorySlot(
+        'conversation.content',
+        {
+          variant: 'embedded',
+          phase,
+          hero,
+          ...(props.headline ? { headline: props.headline } : {}),
+          ...(props.onWorkspaceSelected ? { onWorkspaceSelected: props.onWorkspaceSelected } : {}),
+        },
+        { slots: { views: MailEmbeddedChatView } },
+      ),
+    );
+  }
+
+  function WorkspaceMarkEntry(props: { sessionId?: string | null }) {
+    const [snap, setSnap] = React.useState(() => store.getSnapshot());
+    React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    if (snap.iamDenied || !props?.sessionId) return null;
+    const boundWsId = snap.mailWorkspace?.status === 'ready' ? snap.mailWorkspace.workspaceId : null;
+    if (!boundWsId) return null;
+    const wsSnap = readWorkspaceListSnapshot();
+    const matched = wsSnap.items.find((item) => (item?.workspaceId ?? item?.id) === boundWsId);
+    if (!matched || !Array.isArray(matched.sessionIds) || !matched.sessionIds.includes(props.sessionId)) {
+      return null;
+    }
+    return React.createElement(
+      'span',
+      { className: 'fmail-ws-mark', 'aria-hidden': true },
+      React.createElement(MailIcon, { size: 12 }),
     );
   }
 
@@ -2661,7 +3343,29 @@ export function apply(ctx: SlotContext): void {
     injectSlot('main', () => ctx.slots!.register({
       name: 'main',
       key: MAIN_PANEL_KEY,
+      children: {
+        [MAIL_EMBEDDED_CONVERSATION_SLOT]: { kind: 'single', scope: 'session' },
+      },
     }, MailMain));
+
+    injectSlot(MAIL_EMBEDDED_CONVERSATION_SLOT, () => {
+      const dispose = ctx.slots!.register({
+        name: MAIL_EMBEDDED_CONVERSATION_SLOT,
+        locale: MAIL_LOCALE_NS,
+      } as SlotRegistrationOptions, MailEmbeddedConversationEntry);
+      embeddedSlotReady = true;
+      return () => {
+        embeddedSlotReady = false;
+        if (typeof dispose === 'function') dispose();
+      };
+    }, true);
+
+    injectSlot(MAIL_WORKSPACE_MARK_SLOT, () => ctx.slots!.register({
+      name: MAIL_WORKSPACE_MARK_SLOT,
+      id: MAIN_PANEL_KEY,
+      order: SIDEBAR_ENTRY_ORDER,
+      inject: (sessionId: string) => ({ sessionId }),
+    }, WorkspaceMarkEntry), true);
 
     injectSlot('settings.section', () => ctx.slots!.register({
       name: 'settings.section',
@@ -2761,6 +3465,7 @@ export function apply(ctx: SlotContext): void {
     syncCommandUiRegistration();
     syncContextMenuRegistration();
     syncShortcutsRegistration();
+    syncActionCardRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -2770,10 +3475,14 @@ export function apply(ctx: SlotContext): void {
   function unmountSlots(): void {
     if (!mounted) return;
     mounted = false;
+    embeddedSlotReady = false;
+    embeddedHostProvidersReady = false;
+    releaseActiveEmbeddedRef();
     disposeInputTrigger();
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
+    disposeActionCard();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -2880,6 +3589,9 @@ export function apply(ctx: SlotContext): void {
 
   const teardown = () => {
     disposed = true;
+    embeddedSlotReady = false;
+    embeddedHostProvidersReady = false;
+    releaseActiveEmbeddedRef();
     closeIamEventStream();
     clearSidebarMirrorSubs();
     settingsNavListeners.clear();
@@ -2892,6 +3604,7 @@ export function apply(ctx: SlotContext): void {
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
+    disposeActionCard();
     contextMenuDispatcher = null;
     currentActivePanelId = null;
     unmountRightPaneTab();
@@ -2940,6 +3653,7 @@ export {
   GlobalToast,
   KnowledgeWorkbench,
   MailAuthOnboardingCard,
+  MailActionCardBody,
   MailAssistantActions,
   MailAuthTurnCard,
   MailCompanionHeaderButton,
@@ -2951,6 +3665,7 @@ export {
   MailToolViewCard,
   MailUserTextReference,
   MAIL_COMMAND_NAME,
+  MAIL_CREATE_TODO_ACTION,
   MAIL_MESSAGE_MENU_TARGET,
   MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID,

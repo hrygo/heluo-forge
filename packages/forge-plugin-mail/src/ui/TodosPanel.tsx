@@ -1177,10 +1177,12 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
                           type="button"
                           className="fmail-btn fmail-btn-compact"
                           data-variant="accent"
+                          aria-label="问小原 · 协助推进"
+                          title="问小原 · 协助推进"
                           onClick={() => onHandoffToChat(msg)}
                         >
                           <IconSparkles size={12} />
-                          <span>交给小原</span>
+                          <span>小原</span>
                         </button>
                       ) : null}
                     </div>

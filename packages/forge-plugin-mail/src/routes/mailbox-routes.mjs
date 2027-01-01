@@ -45,6 +45,8 @@ export async function handleMailboxRoutes({
   networkOffline = false,
   attachmentStore = null,
   bodyPrefetcher = null,
+  handoffConfirmGrants = null,
+  connectionSeq = null,
   syncAccountMailbox,
   getPolicy,
   getMailConfig,
@@ -380,11 +382,28 @@ export async function handleMailboxRoutes({
         },
       });
     }
-    const intent = typeof body.intent === 'string' && body.intent.trim() !== ''
+    const shortPrompt = typeof body.intent === 'string' && body.intent.trim() !== ''
       ? body.intent.trim().slice(0, 160)
       : '请帮我总结这封邮件的关键信息、风险点与建议回复要点。';
-    const snippetNote = snippetOnly ? '\n\n（注：当前离线或未能获取正文全文，仅包含邮件摘要）' : '';
-    const prompt = `${intent}\n\n${egress.text}${egress.truncated ? '\n\n（正文已按安全预算截断）' : ''}${snippetNote}`;
+    if (egress.confirmApplied === true) {
+      handoffConfirmGrants?.grant({ accountId, messageId: row.message_id, connectionSeq });
+    }
+    const wireTitle = String(row.subject || '（无主题）')
+      .replace(/[\r\n]+/gu, ' ')
+      .replace(/\[/gu, '(')
+      .replace(/\]/gu, ')')
+      .trim()
+      .slice(0, 120) || '（无主题）';
+    const mailRef = `forge-mail:msg:${row.message_id}`;
+    const reference = {
+      source: 'forge-mail',
+      ref: mailRef,
+      label: wireTitle,
+      appearance: 'file',
+      clipboardText: `邮件：${wireTitle}`,
+    };
+    const snippetNote = snippetOnly ? '（注：当前离线或未能获取正文全文，仅含邮件摘要）' : '';
+    const prompt = `@[${wireTitle}](${mailRef}) ${shortPrompt}${snippetNote ? ` ${snippetNote}` : ''}`;
     appendAuditEvent(db, {
       at: toIsoUtc(clock()),
       accountId,
@@ -395,6 +414,8 @@ export async function handleMailboxRoutes({
     });
     writeJson(res, 200, {
       prompt,
+      shortPrompt,
+      reference,
       truncated: egress.truncated,
       bodyHydrated,
       snippetOnly,

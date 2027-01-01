@@ -81,7 +81,7 @@
 .fmail-root .fmail-compose-side-hint {
   display: flex;
   align-items: center;
-  padding: 4px 14px;
+  padding: 3px 12px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-accent-bg);
   color: var(--fmail-accent-fg);
@@ -137,7 +137,16 @@
 .fmail-root .fmail-compose-from-row {
   display: flex;
   align-items: center;
-  padding-bottom: 2px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.fmail-root .fmail-cc-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .fmail-root .fmail-compose-from {
@@ -149,8 +158,8 @@
 .fmail-root .fmail-compose-fields {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 8px 12px;
   max-height: 45%;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -282,8 +291,8 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 7px 12px;
   background: var(--fmail-surface-recessed);
   border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
 }
@@ -902,8 +911,8 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 6px 12px;
+  gap: 4px 6px;
+  padding: 4px 10px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface-recessed);
 }
@@ -1000,8 +1009,8 @@
 
 .fmail-root .fmail-rich-editable {
   flex: 1;
-  min-height: 140px;
-  padding: 16px 20px;
+  min-height: 200px;
+  padding: 12px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1041,6 +1050,25 @@
   border-left: 3px solid var(--fmail-accent);
   background: var(--fmail-surface-subtle);
   color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-rich-editable blockquote.ReferenceQuote {
+  margin: 12px 0 4px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--fmail-border-strong);
+  border-radius: 0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-meta);
+  line-height: 1.55;
+}
+
+.fmail-root .fmail-rich-editable blockquote.ReferenceQuote p {
+  margin: 0 0 6px;
+}
+
+.fmail-root .fmail-rich-editable blockquote.ReferenceQuote p:last-child {
+  margin-bottom: 0;
 }
 
 .fmail-root .fmail-rich-editable pre,

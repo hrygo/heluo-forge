@@ -992,25 +992,46 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
+                        aria-label="问小原 · 延伸问答"
+                        title="问小原 · 延伸问答"
                         onClick={() => {
                           const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
                           if (selectedCard.sourceMessageId && typeof store.handoffToSession === 'function') {
+                            const wireTitle = String(selectedCard.sourceSubject || selectedCard.title)
+                              .replace(/[\r\n]+/gu, ' ')
+                              .replace(/\[/gu, '(')
+                              .replace(/\]/gu, ')')
+                              .trim()
+                              .slice(0, 120) || '关联邮件';
+                            const mailRef = `forge-mail:msg:${selectedCard.sourceMessageId}`;
                             void store.handoffToSession({
                               prompt: text,
+                              shortPrompt: `请结合这条知识卡片「${selectedCard.title}」与所附原邮件协助我处理后续工作。`,
+                              reference: {
+                                source: 'forge-mail',
+                                ref: mailRef,
+                                label: wireTitle,
+                                appearance: 'file',
+                                clipboardText: `邮件：${wireTitle}`,
+                              },
                               messageId: selectedCard.sourceMessageId,
                               ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
                               subject: selectedCard.sourceSubject || selectedCard.title,
                               spamState: 'clean',
-                              guidanceText: '已将知识卡片关联上下文填入对话草稿 · 请确认后发送',
+                              guidanceText: '已附带邮件引用并填入知识卡片草稿 · 请确认后发送',
                               mode: 'read',
-                            }).then(() => store.announce('已将知识卡片交给小原草稿'));
+                            }).then((outcome) => store.announce(
+                              outcome === 'embedded'
+                                ? '已在右侧小原对话填入知识卡片草稿'
+                                : '已将知识卡片交给小原草稿',
+                            ));
                           } else {
                             void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片交给小原草稿'));
                           }
                         }}
                       >
                         <IconSparkles size={12} />
-                        <span>交给小原</span>
+                        <span>小原</span>
                       </button>
                       {selectedCard.status !== 'archived' ? (
                         <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(selectedCard)}>
@@ -1260,10 +1281,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                                 type="button"
                                 className="fmail-btn fmail-btn-compact"
                                 data-variant="accent"
+                                aria-label="问小原 · 总结或拟稿"
+                                title="问小原 · 总结或拟稿"
                                 onClick={() => onHandoffToChat(provenanceState.message!)}
                               >
                                 <IconSparkles size={12} />
-                                <span>交给小原</span>
+                                <span>小原</span>
                               </button>
                             </div>
                           ) : null}

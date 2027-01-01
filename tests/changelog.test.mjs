@@ -25,7 +25,7 @@ import {
   releaseBodySha256,
   releaseNoteForTag,
 } from '../scripts/lib/changelog.mjs';
-import { inferIssueIdFromBranch, inferSlugFromBranch, listChangedFileStatuses, listChangedFiles, listWorktreeFileStatuses, readGitFileAtRevision } from '../scripts/changelog.mjs';
+import { inferIssueIdFromBranch, inferSlugFromBranch, listChangedFileStatuses, listChangedFiles, listWorktreeFileStatuses, readGitFileAtRevision, resolveDefaultPrBase } from '../scripts/changelog.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXAMPLE_REPO = ['https:', '', 'github.com', 'corp-example', 'heluo-forge'].join('/');
@@ -718,4 +718,64 @@ test('inferIssueIdFromBranch and inferSlugFromBranch extract issue metadata from
   assert.equal(inferSlugFromBranch('feat/2026-12-15-cleanup'), null);
   assert.equal(readGitFileAtRevision(REPO_ROOT, 'HEAD', 'changelog.d/README.md') !== null, true);
   assert.equal(readGitFileAtRevision(REPO_ROOT, 'HEAD', 'changelog.d/nonexistent-file.md'), null);
+});
+
+test('resolveDefaultPrBase selects origin/alpha only for branches descended from origin/alpha and respects explicit --base', (t) => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'heluo-changelog-alpha-base-')));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const runGit = (args) => {
+    const res = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  fs.mkdirSync(path.join(repo, 'scripts', 'lib'), { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT, 'scripts/changelog.mjs'), path.join(repo, 'scripts/changelog.mjs'));
+  fs.copyFileSync(path.join(REPO_ROOT, 'scripts/lib/changelog.mjs'), path.join(repo, 'scripts/lib/changelog.mjs'));
+  fs.writeFileSync(path.join(repo, 'CHANGELOG.md'), '# Changelog\n\n## [0.3.0] - 2026-12-20\n');
+  fs.writeFileSync(path.join(repo, 'README.md'), 'base\n');
+  runGit(['init', '-b', 'main']);
+  runGit(['config', 'user.email', 'test-user']);
+  runGit(['config', 'user.name', 'Test']);
+  runGit(['add', '.']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'main base']);
+  const mainSha = runGit(['rev-parse', 'HEAD']);
+  runGit(['update-ref', 'refs/remotes/origin/main', mainSha]);
+
+  // Simulate origin/alpha promoting CHANGELOG.md ahead of origin/main.
+  runGit(['checkout', '-b', 'alpha']);
+  fs.appendFileSync(path.join(repo, 'CHANGELOG.md'), '\n## [0.4.0-alpha-1] - 2027-01-01\n');
+  runGit(['add', 'CHANGELOG.md']);
+  runGit(['commit', '--no-gpg-sign', '-m', 'promote alpha changelog']);
+  const alphaSha = runGit(['rev-parse', 'HEAD']);
+  runGit(['update-ref', 'refs/remotes/origin/alpha', alphaSha]);
+
+  // Negative: branch === 'alpha' stays on origin/main.
+  assert.equal(resolveDefaultPrBase(repo, 'HEAD', 'alpha'), 'origin/main');
+  assert.equal(resolveDefaultPrBase(repo, 'HEAD', 'main'), 'origin/main');
+
+  // Negative: feature branch cut from origin/main stays on origin/main.
+  runGit(['checkout', '-b', 'feat/1311-on-main', mainSha]);
+  assert.equal(resolveDefaultPrBase(repo, 'HEAD', 'feat/1311-on-main'), 'origin/main');
+
+  // Positive: feature branch cut from origin/alpha resolves origin/alpha and passes check-pr --worktree.
+  runGit(['checkout', '-b', 'feat/1311-on-alpha', alphaSha]);
+  assert.equal(resolveDefaultPrBase(repo, 'HEAD', 'feat/1311-on-alpha'), 'origin/alpha');
+
+  fs.appendFileSync(path.join(repo, 'README.md'), 'alpha feature edit\n');
+  const fragment = 'changelog.d/1311-alpha-feature.added.md';
+  fs.mkdirSync(path.join(repo, 'changelog.d'), { recursive: true });
+  fs.writeFileSync(path.join(repo, fragment), '- 新增 alpha 分支功能（#1311）。\n');
+
+  const runCheck = (extraArgs = []) => spawnSync(process.execPath, [
+    path.join(repo, 'scripts/changelog.mjs'), 'check-pr', '--worktree', ...extraArgs,
+  ], { cwd: repo, encoding: 'utf8', env: { ...process.env, CHANGELOG_PR_LABELS: '' } });
+
+  const okRes = runCheck();
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.match(okRes.stdout, /pr policy ok/u);
+
+  // Explicit --base always overrides auto-detection (detects alpha's CHANGELOG.md edit against origin/main).
+  const overrideRes = runCheck(['--base', 'origin/main']);
+  assert.equal(overrideRes.status, 1);
+  assert.match(overrideRes.stderr, /PR_CHANGELOG_DIRECT_EDIT/);
 });

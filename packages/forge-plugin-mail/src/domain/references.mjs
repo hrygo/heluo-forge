@@ -258,6 +258,8 @@ export async function serializeMailReference({
   getMailConfig = () => null,
   getPolicy = () => null,
   bodyPrefetcher = null,
+  handoffConfirmGrants = null,
+  connectionSeq = null,
   clock = () => Date.now(),
 }) {
   const parsed = parseMailReference(ref);
@@ -365,10 +367,14 @@ export async function serializeMailReference({
     }];
   }
 
+  const confirmDlp = Boolean(
+    parsed.kind === 'message'
+    && handoffConfirmGrants?.isGranted({ accountId, messageId: parsed.id, connectionSeq }),
+  );
   const egress = evaluateContextEgress({
     policy: typeof getPolicy === 'function' ? getPolicy() : null,
     entries,
-    confirmDlp: false,
+    confirmDlp,
   });
   if (!egress.allowed) {
     appendAuditEvent(db, {

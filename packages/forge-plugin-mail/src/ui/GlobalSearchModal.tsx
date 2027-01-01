@@ -832,11 +832,13 @@ export function GlobalSearchModal({
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
+                          aria-label="问小原 · 总结或拟稿"
+                          title="问小原 · 总结或拟稿"
                           disabled={handoffBusy}
                           onClick={() => void handleHandoffSelected(activeMail.id)}
                         >
                           <IconSparkles size={12} />
-                          <span>{handoffBusy ? '检查中…' : '交给小原'}</span>
+                          <span>{handoffBusy ? '检查中…' : '小原'}</span>
                         </button>
                       ) : null}
                     </div>

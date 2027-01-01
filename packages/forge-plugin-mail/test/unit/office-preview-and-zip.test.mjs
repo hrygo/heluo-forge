@@ -341,8 +341,10 @@ test('attachment-preview classification supports DOCX/XLSX/PPTX/CSV/Markdown wit
   assert.equal(classifyAttachmentPreview({ fileName: 'e.tsv', byteSize: 1024 }).kind, 'csv');
   assert.equal(classifyAttachmentPreview({ fileName: 'f.md', byteSize: 1024 }).kind, 'markdown');
   assert.equal(classifyAttachmentPreview({ fileName: 'g.docx', byteSize: MAX_OFFICE_PREVIEW_BYTES + 1 }).reason, 'too_large_for_preview');
-  // Legacy binary office formats remain unsupported for inline preview.
-  assert.equal(classifyAttachmentPreview({ fileName: 'old.doc', byteSize: 1024 }).previewable, false);
+  // Legacy binary office formats route through Host officeKit high-fidelity preview (25 MB cap).
+  assert.equal(classifyAttachmentPreview({ fileName: 'old.doc', byteSize: 1024 }).kind, 'doc');
+  assert.equal(classifyAttachmentPreview({ fileName: 'old.doc', byteSize: 1024 }).requiresOfficeKit, true);
+  assert.equal(classifyAttachmentPreview({ fileName: 'unknown.bin', byteSize: 1024 }).previewable, false);
 });
 
 test('document preview parsers: DOCX, XLSX, PPTX, CSV/TSV, Markdown XSS & image blocking', () => {

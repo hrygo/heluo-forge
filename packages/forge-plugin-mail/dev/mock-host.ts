@@ -171,6 +171,8 @@ export function installPreviewFetchMock(): void {
       hasAttachment: true,
       attachments: [
         { id: 'att_png', fileName: '架构拓扑图.png', mimeType: 'image/png', byteSize: 48_120, isInline: true, kind: 'inline' },
+        { id: 'att_doc', fileName: '预算测算说明.doc', mimeType: 'application/msword', byteSize: 84_200, isInline: false, kind: 'attachment' },
+        { id: 'att_docx', fileName: '架构评审要点.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 42_600, isInline: false, kind: 'attachment' },
         { id: 'att_txt', fileName: '评审摘要.txt', mimeType: 'text/plain', byteSize: 1_280, isInline: false, kind: 'attachment' },
       ],
       priority: 'P0',
@@ -335,6 +337,7 @@ export function installPreviewFetchMock(): void {
   const drafts: Array<{
     draftId: string;
     kind: 'new' | 'reply' | 'reply_all' | 'forward';
+    sourceMessageId?: string | null;
     revision: number;
     state: 'active' | 'cancelled';
     from: string;
@@ -343,6 +346,7 @@ export function installPreviewFetchMock(): void {
     bcc: string[];
     subject: string;
     text: string;
+    html?: string;
     draftDigest: string;
     toSummary: string;
     snippet: string;
@@ -690,6 +694,51 @@ export function installPreviewFetchMock(): void {
       const msg = messages.find((m) => m.id === decodeURIComponent(attPreviewMatch[1]));
       const att = msg?.attachments.find((a) => a.id === decodeURIComponent(attPreviewMatch[2]));
       if (!att) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      const mode = url.searchParams.get('mode') === 'high-fidelity' ? 'high-fidelity' : 'fast';
+      const lowerName = att.fileName.toLowerCase();
+      if (lowerName.endsWith('.doc') || mode === 'high-fidelity') {
+        const pdfText = [
+          '%PDF-1.4',
+          '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+          '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+          '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj',
+          '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+          '5 0 obj << /Length 96 >> stream',
+          'BT /F1 18 Tf 64 760 Td (XiaoYuan Mail OfficeKit High-Fidelity Preview) Tj ET',
+          'BT /F1 12 Tf 64 720 Td (Read-only sandbox PDF - macros disabled.) Tj ET',
+          'endstream endobj',
+          'trailer << /Root 1 0 R >>',
+          '%%EOF',
+        ].join('\n');
+        return new Response(new TextEncoder().encode(pdfText), {
+          status: 200,
+          headers: {
+            'content-type': 'application/pdf',
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'no-store',
+            'x-fmail-preview-engine': 'office-kit',
+            'x-fmail-missing-fonts': encodeURIComponent(JSON.stringify(['方正仿宋'])),
+            'content-disposition': 'inline; filename="preview.pdf"',
+          },
+        });
+      }
+      if (lowerName.endsWith('.docx')) {
+        return jsonRes({
+          preview: {
+            kind: 'docx',
+            truncated: false,
+            stats: { paragraphCount: 2, tableCount: 0, charCount: 48 },
+            blocks: [
+              { type: 'heading', level: 1, runs: [{ text: 'Q1 架构评审要点（极速结构预览）', bold: true }] },
+              { type: 'paragraph', runs: [{ text: '可在右上角切换「高保真版式」以通过宿主 officeKit 只读渲染原版式。' }] },
+            ],
+          },
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          byteSize: att.byteSize,
+          highFidelityAvailable: true,
+        });
+      }
       return jsonRes({
         kind: 'text',
         fileName: att.fileName,
@@ -820,7 +869,21 @@ export function installPreviewFetchMock(): void {
     const handoffMatch = /^\/messages\/([^/]+)\/handoff-draft$/u.exec(path);
     if (method === 'POST' && handoffMatch) {
       const msg = messages.find((m) => m.id === decodeURIComponent(handoffMatch[1]));
-      return jsonRes({ prompt: `请基于邮件「${msg?.subject ?? ''}」起草回复要点。` });
+      const body = parseBody();
+      const wireTitle = String(msg?.subject ?? '（无主题）').replace(/[\r\n]+/gu, ' ').replace(/\[/gu, '(').replace(/\]/gu, ')').trim().slice(0, 120) || '小原邮件引用';
+      const refId = `forge-mail:msg:${msg?.id ?? decodeURIComponent(handoffMatch[1])}`;
+      const shortPrompt = String(body.intent ?? '').trim() || `请分析这封邮件的关键信息与建议回复要点。`;
+      return jsonRes({
+        prompt: `@[${wireTitle}](${refId}) ${shortPrompt}`,
+        shortPrompt,
+        reference: {
+          source: 'forge-mail',
+          ref: refId,
+          label: wireTitle,
+          appearance: 'file',
+          clipboardText: `邮件：${wireTitle}`,
+        },
+      });
     }
     const recallCreateMatch = /^\/messages\/([^/]+)\/recall-requests$/u.exec(path);
     if (method === 'POST' && recallCreateMatch) {
@@ -896,17 +959,53 @@ export function installPreviewFetchMock(): void {
     if (method === 'GET' && path === '/drafts') return jsonRes({ items: drafts.filter((d) => d.state === 'active') });
     if (method === 'POST' && path === '/drafts') {
       const body = parseBody();
+      const kind = String(body.kind ?? 'new') as 'new' | 'reply' | 'reply_all' | 'forward';
+      const src = typeof body.sourceMessageId === 'string'
+        ? messages.find((m) => m.id === body.sourceMessageId)
+        : undefined;
+      let to = Array.isArray(body.to) ? body.to.map(String) : [];
+      let subject = String(body.subject ?? '');
+      let text = String(body.text ?? '');
+      let html = typeof body.html === 'string' ? body.html : '';
+      if (src && (kind === 'reply' || kind === 'reply_all' || kind === 'forward')) {
+        if (to.length === 0 && (kind === 'reply' || kind === 'reply_all') && src.from.email) {
+          to = [src.from.email];
+        }
+        if (!subject.trim() && src.subject) {
+          const core = src.subject.replace(/^(?:(?:re|fw|fwd|回复|答复|转发)\s*[:：]\s*)+/iu, '').trim();
+          const prefix = kind === 'forward' ? 'Fwd: ' : 'Re: ';
+          subject = core ? `${prefix}${core}` : (kind === 'forward' ? 'Fwd:' : 'Re:');
+        }
+        const heading = kind === 'forward' ? '转发邮件' : '原始邮件';
+        const divider = `---------- ${heading} ----------`;
+        const srcBody = String(src.bodyText ?? '').trim();
+        if (srcBody && !text.includes('---------- 原始邮件 ----------') && !text.includes('---------- 转发邮件 ----------')) {
+          const quotedLines = srcBody.split(/\r?\n/u).map((line) => `> ${line}`).join('\n');
+          text = text.trim() ? `${text.trimEnd()}\n\n${divider}\n${quotedLines}` : `\n\n${divider}\n${quotedLines}`;
+          const esc = (v: string) => v.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+          const paragraphs = srcBody
+            .replace(/\r\n?/gu, '\n')
+            .split(/\n{2,}/u)
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .map((part) => `<p>${esc(part).replaceAll('\n', '<br />')}</p>`)
+            .join('');
+          html = `${html || '<p><br /></p>'}<blockquote class="ReferenceQuote"><p><strong>${heading}</strong></p>${paragraphs}</blockquote>`;
+        }
+      }
       const newDraft = {
         draftId: `dr_${++nextId}`,
-        kind: (String(body.kind ?? 'new') as 'new' | 'reply' | 'reply_all' | 'forward'),
+        kind,
+        sourceMessageId: src ? src.id : null,
         revision: 1,
         state: 'active' as const,
         from: DEMO_EMAIL,
-        to: Array.isArray(body.to) ? body.to.map(String) : [],
+        to,
         cc: Array.isArray(body.cc) ? body.cc.map(String) : [],
         bcc: Array.isArray(body.bcc) ? body.bcc.map(String) : [],
-        subject: String(body.subject ?? ''),
-        text: String(body.text ?? ''),
+        subject,
+        text,
+        ...(html ? { html } : {}),
         draftDigest: `sha256:d${nextId}`,
         toSummary: '',
         snippet: '',

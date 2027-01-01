@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   signatureText: '',
   internalDomains: Object.freeze([]),
   trustedImageSenders: Object.freeze([]),
+  embeddedChatEnabled: true,
 });
 
 const SETTING_BOUNDS = Object.freeze({
@@ -33,6 +34,7 @@ const ALLOWED_KEYS = new Set([
   'signatureText',
   'internalDomains',
   'trustedImageSenders',
+  'embeddedChatEnabled',
 ]);
 const DOMAIN_SUFFIX_RE = /^[a-z0-9.-]+\.[a-z]{2,}$/u;
 const TRUSTED_SENDER_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}$/u;
@@ -107,6 +109,7 @@ export function getSettings(db, accountId) {
             signature_text AS signatureText,
             internal_domains_json AS internalDomainsJson,
             trusted_image_senders_json AS trustedImageSendersJson,
+            embedded_chat_enabled AS embeddedChatEnabled,
             updated_at AS updatedAt
      FROM mail_settings
      WHERE account_id = ?`,
@@ -120,6 +123,7 @@ export function getSettings(db, accountId) {
       signatureText: '',
       internalDomains: [],
       trustedImageSenders: [],
+      embeddedChatEnabled: DEFAULT_SETTINGS.embeddedChatEnabled,
       updatedAt: null,
     };
   }
@@ -133,6 +137,9 @@ export function getSettings(db, accountId) {
     signatureText: String(row.signatureText ?? ''),
     internalDomains: parseStringArrayJson(row.internalDomainsJson),
     trustedImageSenders: parseStringArrayJson(row.trustedImageSendersJson),
+    embeddedChatEnabled: row.embeddedChatEnabled === undefined || row.embeddedChatEnabled === null
+      ? DEFAULT_SETTINGS.embeddedChatEnabled
+      : Number(row.embeddedChatEnabled) !== 0,
     updatedAt: row.updatedAt,
   };
 }
@@ -152,6 +159,9 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
         throw new MailError('INVALID_INPUT', { details: { field: key } });
       }
     }
+    if (key === 'embeddedChatEnabled' && typeof patch[key] !== 'boolean') {
+      throw new MailError('INVALID_INPUT', { details: { field: key } });
+    }
   }
 
   return withImmediateTransaction(db, () => {
@@ -164,12 +174,13 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       signatureText: patch.signatureText !== undefined ? normalizeSignature(patch.signatureText) : current.signatureText,
       internalDomains: patch.internalDomains !== undefined ? normalizeInternalDomains(patch.internalDomains) : current.internalDomains,
       trustedImageSenders: patch.trustedImageSenders !== undefined ? normalizeTrustedImageSenders(patch.trustedImageSenders) : current.trustedImageSenders,
+      embeddedChatEnabled: patch.embeddedChatEnabled !== undefined ? patch.embeddedChatEnabled : current.embeddedChatEnabled,
     };
     db.prepare(
       `INSERT INTO mail_settings (
          account_id, sync_interval_sec, oab_sync_interval_sec, undo_delay_ms,
-         auto_download_max_bytes, signature_text, internal_domains_json, trusted_image_senders_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         auto_download_max_bytes, signature_text, internal_domains_json, trusted_image_senders_json, embedded_chat_enabled, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account_id) DO UPDATE SET
          sync_interval_sec = excluded.sync_interval_sec,
          oab_sync_interval_sec = excluded.oab_sync_interval_sec,
@@ -178,6 +189,7 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
          signature_text = excluded.signature_text,
          internal_domains_json = ?,
          trusted_image_senders_json = ?,
+         embedded_chat_enabled = excluded.embedded_chat_enabled,
          updated_at = excluded.updated_at`,
     ).run(
       accountId,
@@ -188,6 +200,7 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       next.signatureText,
       JSON.stringify(next.internalDomains),
       JSON.stringify(next.trustedImageSenders),
+      next.embeddedChatEnabled ? 1 : 0,
       nowIso,
       JSON.stringify(next.internalDomains),
       JSON.stringify(next.trustedImageSenders),
