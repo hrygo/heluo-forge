@@ -6,21 +6,21 @@
 
 ## 固定代码基线
 
-离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」、页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约与 `scripts/changelog.mjs` `alpha` 基线预检修复；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」、页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约、`scripts/changelog.mjs` `alpha` 基线预检修复及回复抽屉/引用链接交接/速览浮层反馈整改；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `289/289` 通过（`0` 失败，`0` 跳过，`5.59s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复及 F28–F30 专项回归（`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `295/295` 通过（`0` 失败，`0` 跳过，`5.55s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、F28–F30 及本轮反馈回归（`feedback-round-regressions.test.mjs`、`capsule-overlay.test.mjs`、`ui-phase4-parity.test.mjs`、`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
 | 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 历史基线结果（PR #1478，覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、高危扩展名守卫与 M0-B 探针脚本） |
 | 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
 | 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | 历史基线结果（PR #1478，验证 `@heluo/forge-ui` 调整零破坏） |
 | 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 历史基线结果（PR #1478，消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败） |
 | 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9850/9866` 通过（`0` 失败，`16` 跳过，`102.58s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及碎片 `changelog.d/1311-mail-ws-embedded-chat.added.md`）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
+| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9856/9872` 通过（`0` 失败，`16` 跳过，`128.89s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
@@ -73,6 +73,14 @@
 - **默认工作区「小原邮件WS」**：默认目录 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`（符合仓库品牌词规范）；`apply()` 与 `GET /mail/v1/workspace` 遵循 P12 零写入/零建目录；`POST /mail/v1/workspace/ensure` 单飞惰性创建；侧栏用户改名实时保留；删除后状态持久化为 `deleted_by_user` 且不自动重建，仅经 `POST /mail/v1/workspace/recreate` 显式恢复；目录更新走 `workspaceRegistry.environments.setResources`；`open-directory` 忽略客户端路径；`PUT /mail/v1/briefing/schedule` 通过 `target.create.workspaceId` 绑定该工作区。
 - **页内原生嵌入式小原伴读对话栏**：`main` 声明会话级子槽位 `forge.mail.embedded.conversation` 并调用 `renderFactorySlot('conversation.content', { variant: 'embedded', ... })`；`embeddedChatBridge.retainSession()` 原样透传含 `.binding` 的原始 `SessionReference` 并以 `WeakSet` 保证幂等单次 `release()`；`MailMain` 卸载无条件复位 `embeddedHostProvidersReady = false`；IAM 登出即时释放引用并清空状态；`conversation.hero.workspace.mark` 严格限定于 `小原邮件WS` 绑定会话；`embeddedChatEnabled: false` 时回退 `uiWorkspace.openWorkspace(wsId)`；`openTabIn` 仅信任宿主权威 `TabId | undefined` 返回值。
 - **SQLite `v13` 迁移与设置页**：新增 `STRICT` 表 `mail_workspace_binding` 与 `mail_message_session`（及索引 `idx_mail_message_session_acct_updated`、`idx_mail_message_session_acct_sid`）并追加 `mail_settings.embedded_chat_enabled`，共 33 张 `STRICT` 表与 26 条索引，已纳入 `ACCOUNT_PURGE_ORDER`；`Settings.tsx` 新增「小原邮件默认工作区」卡片；`layout.css` 通过双主题、禁视口单位、无双边框、`corner-shape: round` 及 `@media (hover: hover)` 守卫。
+
+## 回复抽屉、引用链接交接与速览浮层反馈整改（2027-01-01，离线与预览验证）
+
+- **阅读器与回复抽屉**：中英文叠加主题前缀统一去重为单一 `Re: ` / `Fwd: `；阅读器操作栏 `.fmail-reader-actions` 保持单行不折行（`flex-wrap: nowrap`），`@container fmail-detail (max-width: 640px)` 下次要操作收敛至 `··· 更多`；`暗纸`/`白纸` 改为 `深色纸面`/`浅色纸面` 并常驻于 `··· 更多` 菜单；回复/转发抽屉隐藏标签与模板快捷条及空附件提示行，合并 `发件人` 与 `添加抄送/密送` 为单行，富文本编辑区 `min-height: 200px`（`1280×860` 并排预览实测 `348px`）；引用块输出规范化 `<blockquote class="ReferenceQuote"><p><strong>原始邮件</strong></p>...` 且支持往返还原纯文本；字数与阅读时长统计剥离引用与尾随签名。
+- **引用链接交接与北京时间**：`evaluateContextEgress` 将 `receivedAt` 格式化为北京时间 `YYYY-MM-DD HH:mm`；`POST /messages/:id/handoff-draft` 保留 fail-closed DLP 预检与 15 分钟单账号 `connectionSeq` 作用域确认授权（`createHandoffConfirmGrants`），返回 `@[wireTitle](forge-mail:msg:id) shortPrompt`、`shortPrompt` 与 `reference`；`client.ts` 经 `SessionInputShell.addReferences([reference])` 插入原生 `ReferenceChipNode` 与简短提示词草稿，严禁自动提交。
+- **速览浮层 `QuickOverlay`**：宽度扩至 `min(520px, calc(100% - 24px))`，单行头栏仅保留标题、同步状态与固定/刷新/收起按钮（零裁切），实时指标移至下方独立 `.fmail-quick-metrics-bar`（全部 5 项指标完整展示），Spotlight 搜索置于单行分段筛选栏上方，列表行统一 `min-height: 36px`、`紧急`/`重要`/`已回复` 徽章强制单行不竖折、右侧时间戳与 `[研判][拟稿]` 严格对齐，快捷区重排为平衡 `1 + 2×2` Bento 网格（首卡文案改为「汇总高优来信及待办要点」，第 5 卡文案改为「附带选中邮件引用安全拟稿」无省略号），底部保持等宽 5 列 Dock。
+- **本地预览双主题复核证据**（`http://127.0.0.1:4179/`，`1280×860`，亮暗双主题）：首轮复核发现 `QuickOverlay` 头栏指标裁切、徽章竖折与 `dev/mock-host.ts` 缺少回复水合，已就地修复并重启复验。二轮复核全项通过：`0` 控制台错误、`0` 页面错误；`m_101`/`m_105` 回复收件人、单一 `Re: ` 主题、`blockquote.ReferenceQuote` 与输入 `test` 后 `1 字 · 约 1 分钟`（排除引用）均符合预期；`QuickOverlay` 头栏 `520×42.5px` 零裁切、指标栏 `520×26.5px` 完整显示 5 项徽章、全部徽章 `18px` 单行、行高 `36–36.5px`、时间戳右缘恒为 `832.7px`、`[研判]`/`[拟稿]` 左缘恒为 `842.7px`/`891.7px`、`1 + 2×2` 网格与 5 列 `94.4px` Dock 对齐无误；复核后已终止预览进程并确认 `4179` 端口无残留监听。
+- **证据边界**：本节仍属离线单测与本地模拟预览证据，真实桌面宿主与企业 IAM/Coremail 实机验收待执行。
 
 ## 未验项（真实企业环境与桌面宿主实机）
 

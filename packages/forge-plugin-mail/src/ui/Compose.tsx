@@ -1305,6 +1305,7 @@ export function Compose({
       ? '正在处理附件…'
       : notice || (dirty ? '有未保存更改' : (lastSavedLabel ? `已保存 · ${lastSavedLabel}` : '草稿已就绪'));
   const composeTitle = COMPOSE_TITLE[initialDraft.kind] ?? '写邮件';
+  const isReplyOrForward = initialDraft.kind !== 'new';
   const undoDelayMs = Number(store.getSnapshot?.().bootstrap?.settings?.undoDelayMs ?? 4500);
   const undoSecLabel = undoDelayMs > 0 ? `${Number((undoDelayMs / 1000).toFixed(1))} 秒` : '';
 
@@ -1559,9 +1560,19 @@ export function Compose({
 
         {!zenMode ? (
           <div className="fmail-compose-fields">
-            {fromAddress ? (
+            {fromAddress || !showCc || !showBcc ? (
               <div className="fmail-compose-from-row">
-                <span className="fmail-compose-from">发件人：{fromAddress}</span>
+                <span className="fmail-compose-from">{fromAddress ? `发件人：${fromAddress}` : ''}</span>
+                {!showCc || !showBcc ? (
+                  <span className="fmail-cc-inline-actions">
+                    {!showCc ? (
+                      <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>添加抄送</button>
+                    ) : null}
+                    {!showBcc ? (
+                      <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>添加密送</button>
+                    ) : null}
+                  </span>
+                ) : null}
               </div>
             ) : null}
             <RecipientPicker
@@ -1623,16 +1634,6 @@ export function Compose({
                 ) : null}
               </div>
             ) : null}
-            {!showCc || !showBcc ? (
-              <div className="fmail-cc-toggle-row">
-                {!showCc ? (
-                  <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>添加抄送</button>
-                ) : null}
-                {!showBcc ? (
-                  <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>添加密送</button>
-                ) : null}
-              </div>
-            ) : null}
             <div className="fmail-field-row">
               <label className="fmail-field-label" htmlFor="fmail-subject">主题</label>
               <div className="fmail-subject-col">
@@ -1642,6 +1643,7 @@ export function Compose({
                     type="text"
                     className="fmail-input"
                     value={subject}
+                    title={subject}
                     onBlur={() => setSubjectTouched(true)}
                     onChange={(event) => {
                       setSubject(event.target.value);
@@ -1660,25 +1662,27 @@ export function Compose({
                     </button>
                   ) : null}
                 </div>
-                <div className="fmail-subject-tags" role="group" aria-label="快捷主题标签">
-                  {SUBJECT_QUICK_TAGS.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="fmail-subject-tag-chip"
-                      data-active={subject.startsWith(tag) ? 'true' : 'false'}
-                      onClick={() => handleToggleSubjectTag(tag)}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
+                {!isReplyOrForward ? (
+                  <div className="fmail-subject-tags" role="group" aria-label="快捷主题标签">
+                    {SUBJECT_QUICK_TAGS.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className="fmail-subject-tag-chip"
+                        data-active={subject.startsWith(tag) ? 'true' : 'false'}
+                        onClick={() => handleToggleSubjectTag(tag)}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
         ) : null}
 
-        {!zenMode ? (
+        {!zenMode && !isReplyOrForward ? (
           <div className="fmail-compose-tpl-pills" role="group" aria-label="快捷办公模板">
             {(builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES).slice(0, 4).map((tpl) => (
               <button
@@ -1735,7 +1739,7 @@ export function Compose({
 
         {viewMode === 'preview' ? renderSafeRichPreview(text, html, editorFormat) : null}
 
-        {(attachments.length > 0 || sourceAttachments.length > 0 || viewMode === 'write') ? (
+        {(attachments.length > 0 || sourceAttachments.length > 0) ? (
           <div className="fmail-compose-attachments" data-testid="fmail-compose-attachments">
             <div className="fmail-compose-attachments-row">
               {attachments.map((att) => (

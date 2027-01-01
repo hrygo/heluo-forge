@@ -135,7 +135,15 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
       };
     }
     if (path === '/messages/m_q1/handoff-draft') {
-      return { ok: true, status: 200, data: { prompt: 'SAFE_HANDOFF_DRAFT' } };
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          prompt: '@[紧急评审](forge-mail:msg:m_q1) 请帮我分析这封邮件。',
+          shortPrompt: '请帮我分析这封邮件。',
+          reference: { source: 'forge-mail', ref: 'forge-mail:msg:m_q1', label: '紧急评审', appearance: 'file', clipboardText: '邮件：紧急评审' },
+        },
+      };
     }
     return { ok: false, status: 404, code: 'NOT_FOUND' };
   });
@@ -181,7 +189,11 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
   const card5 = renderer.root.findAllByType('button').find((b) => collectText(b).includes('帮我起草回复'));
   await act(async () => { card5.props.onClick(); });
   assert.ok(apiCalls.some((c) => c.path === '/messages/m_q1/handoff-draft' && c.method === 'POST'));
-  assert.deepEqual(store.handoffs, ['SAFE_HANDOFF_DRAFT']);
+  assert.deepEqual(JSON.parse(JSON.stringify(store.handoffs)), [{
+    prompt: '@[紧急评审](forge-mail:msg:m_q1) 请帮我分析这封邮件。',
+    shortPrompt: '请帮我分析这封邮件。',
+    reference: { source: 'forge-mail', ref: 'forge-mail:msg:m_q1', label: '紧急评审', appearance: 'file', clipboardText: '邮件：紧急评审' },
+  }]);
   assert.equal(store.getSnapshot().quickOverlayOpen, false);
   await act(async () => { renderer.unmount(); });
 

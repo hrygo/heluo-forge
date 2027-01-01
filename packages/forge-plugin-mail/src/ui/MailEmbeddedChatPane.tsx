@@ -162,16 +162,24 @@ export function MailEmbeddedChatPane({
   React.useEffect(() => {
     const prompt = embedded?.pendingPrompt;
     const nonce = embedded?.pendingPromptNonce ?? 0;
-    if (!open || !bridge || !heldRef || !prompt || !nonce) return;
+    if (!open || !bridge || !heldRef || (!prompt && !embedded?.pendingReference) || !nonce) return;
     if (filledNonceRef.current === nonce) return;
     if (heldRef.sessionId !== sessionId) return;
     filledNonceRef.current = nonce;
-    void bridge.fillSessionDraft(heldRef, prompt).then((outcome) => {
+    void bridge.fillSessionDraft(heldRef, {
+      prompt: prompt ?? '',
+      ...(embedded?.pendingShortPrompt ? { shortPrompt: embedded.pendingShortPrompt } : {}),
+      ...(embedded?.pendingReference ? { reference: embedded.pendingReference } : {}),
+    }).then((outcome) => {
       if (outcome === 'draft') {
-        store.setEmbeddedChatState?.({ pendingPrompt: null });
+        store.setEmbeddedChatState?.({
+          pendingPrompt: null,
+          pendingShortPrompt: null,
+          pendingReference: null,
+        });
       }
     });
-  }, [bridge, embedded?.pendingPrompt, embedded?.pendingPromptNonce, heldRef, open, sessionId, store]);
+  }, [bridge, embedded?.pendingPrompt, embedded?.pendingPromptNonce, embedded?.pendingReference, embedded?.pendingShortPrompt, heldRef, open, sessionId, store]);
 
   // Close session menu on outside click.
   React.useEffect(() => {
@@ -336,8 +344,32 @@ export function MailEmbeddedChatPane({
 
   const handleStarterPrompt = (promptText: string) => {
     if (!heldRef || !bridge) return;
-    const subjectLine = embedded?.linkedSubject ? `（关联邮件：《${embedded.linkedSubject}》）\n` : '';
-    void bridge.fillSessionDraft(heldRef, `${subjectLine}${promptText}`).then((outcome) => {
+    if (embedded?.linkedMessageId) {
+      const wireTitle = String(embedded.linkedSubject || '（无主题）')
+        .replace(/[\r\n]+/gu, ' ')
+        .replace(/\[/gu, '(')
+        .replace(/\]/gu, ')')
+        .trim()
+        .slice(0, 120) || '（无主题）';
+      const mailRef = `forge-mail:msg:${embedded.linkedMessageId}`;
+      void bridge.fillSessionDraft(heldRef, {
+        prompt: `@[${wireTitle}](${mailRef}) ${promptText}`,
+        shortPrompt: promptText,
+        reference: {
+          source: 'forge-mail',
+          ref: mailRef,
+          label: wireTitle,
+          appearance: 'file',
+          clipboardText: `邮件：${wireTitle}`,
+        },
+      }).then((outcome) => {
+        if (outcome !== 'draft') {
+          store.announce('当前会话尚未就绪，请稍后再试');
+        }
+      });
+      return;
+    }
+    void bridge.fillSessionDraft(heldRef, promptText).then((outcome) => {
       if (outcome !== 'draft') {
         store.announce('当前会话尚未就绪，请稍后再试');
       }

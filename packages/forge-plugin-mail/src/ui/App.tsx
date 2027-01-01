@@ -1112,23 +1112,32 @@ export function App({
   const handleHandoffToChat = React.useCallback(async (message: MailDetail, confirmDlp = false) => {
     setHandoffBusy(true);
     try {
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
+      const res = await store.apiFetch<{
+        prompt: string;
+        shortPrompt?: string;
+        reference?: { source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText?: string };
+      }>(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
         method: 'POST',
         body: JSON.stringify({ confirmDlp }),
       });
       if (res.ok) {
         setHandoffConfirmState(null);
+        const handoffPayload = {
+          prompt: res.data.prompt,
+          ...(res.data.shortPrompt ? { shortPrompt: res.data.shortPrompt } : {}),
+          ...(res.data.reference ? { reference: res.data.reference } : {}),
+        };
         const outcome = typeof store.handoffToSession === 'function'
           ? await store.handoffToSession({
-            prompt: res.data.prompt,
+            ...handoffPayload,
             messageId: message.id,
             ...(message.folderId ? { folderId: message.folderId } : {}),
             subject: message.subject || '（无主题）',
             spamState: message.spamState,
-            guidanceText: '已在新对话填入邮件分析草稿 · 请确认后发送',
+            guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
             mode: 'read',
           })
-          : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+          : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
         store.announce(
           outcome === 'embedded'
             ? (store.getSnapshot().embeddedChat?.resumed
@@ -1522,12 +1531,21 @@ export function App({
   ) => {
     setHandoffBusy(true);
     try {
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
+      const res = await store.apiFetch<{
+        prompt: string;
+        shortPrompt?: string;
+        reference?: { source: string; ref: string; label: string; appearance?: 'session' | 'file' | 'folder'; clipboardText?: string };
+      }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
         method: 'POST',
         body: JSON.stringify({ confirmDlp, ...(intent ? { intent } : {}) }),
       });
       if (res.ok) {
         setHandoffConfirmState(null);
+        const handoffPayload = {
+          prompt: res.data.prompt,
+          ...(res.data.shortPrompt ? { shortPrompt: res.data.shortPrompt } : {}),
+          ...(res.data.reference ? { reference: res.data.reference } : {}),
+        };
         const resolvedSid = targetSessionId ?? store.getActiveSessionId?.() ?? null;
         if (msg.spamState === 'clean') {
           store.setLinkedContext?.({
@@ -1541,16 +1559,16 @@ export function App({
         const canEmbed = Boolean(panelActive && embeddedEnabled && embeddedChatBridge?.isAvailable() && typeof store.handoffToSession === 'function');
         const outcome = canEmbed
           ? await store.handoffToSession!({
-            prompt: res.data.prompt,
+            ...handoffPayload,
             messageId: msg.id,
             ...(msg.folderId ? { folderId: msg.folderId } : {}),
             subject: msg.subject || '（无主题）',
             spamState: msg.spamState,
-            guidanceText: '已在右侧小原对话填入草稿 · 请确认后发送',
+            guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
             mode: 'read',
             source: 'context-menu',
           })
-          : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+          : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
         if (outcome === 'draft') {
           store.openChatView?.();
         }

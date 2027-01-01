@@ -1261,6 +1261,12 @@
   }
 }
 
+@container fmail-detail (max-width: 640px) {
+  .fmail-root .fmail-more-narrow-only {
+    display: inline-flex;
+  }
+}
+
 .fmail-root .fmail-global-toast-btn:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;

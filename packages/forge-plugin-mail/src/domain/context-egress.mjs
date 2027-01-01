@@ -11,10 +11,90 @@
 import { evaluateDraftDlp } from './dlp.mjs';
 
 export const CONTEXT_EGRESS_MAX_UTF16 = 16_384;
+export const HANDOFF_CONFIRM_GRANT_TTL_MS = 15 * 60 * 1000;
 const BIDI_CONTROL_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/gu;
 
 export function stripBidiControls(text) {
   return String(text ?? '').replace(BIDI_CONTROL_RE, '');
+}
+
+/**
+ * Format an ISO timestamp into readable local/Beijing time (`YYYY-MM-DD HH:mm`)
+ * so egress metadata never exposes raw UTC ISO strings like `...T01:48:42.000Z`.
+ */
+export function formatEgressTimestamp(raw) {
+  const cleaned = stripBidiControls(raw ?? '').trim();
+  if (!cleaned) return '';
+  const ms = Date.parse(cleaned);
+  if (!Number.isFinite(ms)) return cleaned;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    if (map.year && map.month && map.day && map.hour && map.minute) {
+      const hour = map.hour === '24' ? '00' : map.hour;
+      return `${map.year}-${map.month}-${map.day} ${hour}:${map.minute}`;
+    }
+  } catch {
+    // Fallback below.
+  }
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Short-lived single-account in-memory DLP confirmation grant registry.
+ * Records explicit human approval from `POST /messages/:id/handoff-draft`
+ * (`confirmDlp: true`) so sending the linked reference chip within the TTL
+ * does not re-prompt, while automatically invalidating on `connectionSeq`
+ * change (reconnect/sign-out/account switch) or expiry.
+ */
+export function createHandoffConfirmGrants({ clock = () => Date.now(), ttlMs = HANDOFF_CONFIRM_GRANT_TTL_MS } = {}) {
+  const grants = new Map();
+  const keyOf = (accountId, messageId) => `${String(accountId ?? '')}:${String(messageId ?? '')}`;
+  const prune = (now) => {
+    for (const [k, entry] of grants) {
+      if (!entry || entry.expiresAt <= now) grants.delete(k);
+    }
+  };
+  return {
+    grant({ accountId, messageId, connectionSeq = null }) {
+      if (!accountId || !messageId) return;
+      const now = clock();
+      prune(now);
+      grants.set(keyOf(accountId, messageId), {
+        connectionSeq,
+        expiresAt: now + ttlMs,
+      });
+    },
+    isGranted({ accountId, messageId, connectionSeq = null }) {
+      if (!accountId || !messageId) return false;
+      const now = clock();
+      prune(now);
+      const entry = grants.get(keyOf(accountId, messageId));
+      if (!entry) return false;
+      if (entry.expiresAt <= now) {
+        grants.delete(keyOf(accountId, messageId));
+        return false;
+      }
+      if (entry.connectionSeq !== connectionSeq) {
+        grants.delete(keyOf(accountId, messageId));
+        return false;
+      }
+      return true;
+    },
+    clear() {
+      grants.clear();
+    },
+  };
 }
 
 function truncateUtf16(text, maxUnits) {
@@ -65,7 +145,7 @@ export function evaluateContextEgress({
   for (const entry of entries) {
     const subject = stripBidiControls(entry.subject ?? '').trim();
     const from = stripBidiControls(entry.from ?? '').trim();
-    const receivedAt = stripBidiControls(entry.receivedAt ?? '').trim();
+    const receivedAt = formatEgressTimestamp(entry.receivedAt);
     const body = stripBidiControls(entry.text ?? '').trim();
     if (subject) subjectParts.push(subject);
     const headerLines = [

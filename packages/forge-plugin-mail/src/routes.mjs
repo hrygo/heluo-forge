@@ -12,6 +12,7 @@ import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-a
 
 import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { isScheduleServiceAvailable } from './domain/briefing-schedule.mjs';
+import { createHandoffConfirmGrants } from './domain/context-egress.mjs';
 import { resolveInternalDomains } from './domain/entities.mjs';
 import { createMailWorkspaceController, isWorkspaceRegistryAvailable } from './domain/mail-workspace.mjs';
 import { getSettings } from './domain/settings.mjs';
@@ -71,6 +72,7 @@ export function createMailApiHandler({
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
+  const handoffConfirmGrants = createHandoffConfirmGrants({ clock });
   const effectiveMailWorkspace = mailWorkspace ?? createMailWorkspaceController({ db, getWorkspaceRegistry, clock });
   const effectiveAttachmentStore = attachmentStore ?? createAttachmentStore({
     db,
@@ -249,7 +251,7 @@ export function createMailApiHandler({
       const shared = {
         req, res, method, pathname, rawUrl, db, accountId, identity,
         transport: effectiveTransport, localOnly, networkOffline: reachabilityMonitor?.getCached?.()?.reachable === false,
-        attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
+        attachmentStore: effectiveAttachmentStore, bodyPrefetcher, handoffConfirmGrants, connectionSeq: requestConnectionSeq, syncAccountMailbox, coordinator,
         getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter, getSchedule,
         mailWorkspace: effectiveMailWorkspace,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),
@@ -265,6 +267,7 @@ export function createMailApiHandler({
       throw new MailError('NOT_FOUND');
     } catch (error) {
       if (error?.code === 'AUTH_ACCOUNT_MISMATCH') {
+        handoffConfirmGrants.clear();
         authController.markAccountMismatch();
         const mapped = toErrorResponse(new MailError('MAIL_NOT_BOUND', { details: { reason: 'account-mismatch' } }));
         return writeJson(res, mapped.status, mapped.body);

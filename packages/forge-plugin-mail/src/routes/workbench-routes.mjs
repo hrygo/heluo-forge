@@ -95,6 +95,8 @@ export async function handleWorkbenchRoutes({
   localOnly,
   networkOffline,
   bodyPrefetcher,
+  handoffConfirmGrants = null,
+  connectionSeq = null,
   getPolicy,
   getMailConfig,
   getDevopsWorkbench,
@@ -204,6 +206,8 @@ export async function handleWorkbenchRoutes({
       getMailConfig,
       getPolicy,
       bodyPrefetcher,
+      handoffConfirmGrants,
+      connectionSeq,
       clock,
     }));
     return true;

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatReplyForwardSubject } from './compose-helpers.ts';
 import { IconBookmark, IconReply } from './icons.tsx';
 import {
   resolveMailAccess,
@@ -88,7 +89,7 @@ export function MailAssistantActions({
       sourceMessageId: targetMessageId,
       sourceFolderId: targetFolderId ?? null,
       to: [],
-      subject: targetSubject ? (targetSubject.startsWith('Re:') ? targetSubject : `Re: ${targetSubject}`) : '回复草稿',
+      subject: targetSubject ? formatReplyForwardSubject(targetSubject, 'reply') : '回复草稿',
       text: cleanText,
       updatedAt: Date.now(),
     }, sessionId);

@@ -467,13 +467,28 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     const firstAction = data.actions[0];
     let outcome: 'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
     if (typeof store.handoffToSession === 'function' && firstAction?.messageId) {
+      const wireTitle = String(firstAction.title || data.headline || '晨报摘要')
+        .replace(/[\r\n]+/gu, ' ')
+        .replace(/\[/gu, '(')
+        .replace(/\]/gu, ')')
+        .trim()
+        .slice(0, 120) || '晨报摘要';
+      const mailRef = `forge-mail:msg:${firstAction.messageId}`;
       outcome = await store.handoffToSession({
         prompt: text,
+        shortPrompt: '请结合所附邮件与上述晨报要点帮我梳理优先行动项。',
+        reference: {
+          source: 'forge-mail',
+          ref: mailRef,
+          label: wireTitle,
+          appearance: 'file',
+          clipboardText: `邮件：${wireTitle}`,
+        },
         messageId: firstAction.messageId,
         ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
         subject: firstAction.title || data.headline || '晨报摘要',
         spamState: 'clean',
-        guidanceText: '已将晨报摘要填入对话草稿 · 请确认后发送',
+        guidanceText: '已附带邮件引用并填入晨报摘要草稿 · 请确认后发送',
         mode: 'read',
       });
     } else {

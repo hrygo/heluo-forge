@@ -87,8 +87,38 @@ export function attachmentFileKind(fileName: string): 'image' | 'archive' | 'doc
   return 'doc';
 }
 
+const QUOTE_HEADER_RE = /(?:^|\n)---------- (?:原始|转发)邮件 ----------(?:\n|$)/u;
+const SIG_DELIMITER_RE = /(?:^|\n)-- [ \t]*\n/u;
+const SUBJECT_PREFIX_RE = /^(?:(?:re|fwd|fw)\s*[:：]|(?:回复|答复|转发)\s*[:：])\s*/iu;
+
+export function formatReplyForwardSubject(rawSubject: string, kind: 'reply' | 'reply_all' | 'forward' = 'reply'): string {
+  let core = String(rawSubject ?? '').trim();
+  while (SUBJECT_PREFIX_RE.test(core)) {
+    core = core.replace(SUBJECT_PREFIX_RE, '').trim();
+  }
+  const prefix = kind === 'forward' ? 'Fwd: ' : 'Re: ';
+  return core ? `${prefix}${core}` : (kind === 'forward' ? 'Fwd:' : 'Re:');
+}
+
+/**
+ * Strip quoted original/forwarded thread and trailing signature delimiter so
+ * compose word count and reading time reflect only newly authored text.
+ */
+export function stripQuotedAndSignatureForStats(text: string): string {
+  let authored = String(text ?? '').replace(/\r\n?/gu, '\n');
+  const quoteMatch = QUOTE_HEADER_RE.exec(authored);
+  if (quoteMatch) {
+    authored = authored.slice(0, quoteMatch.index);
+  }
+  const sigMatch = SIG_DELIMITER_RE.exec(authored);
+  if (sigMatch) {
+    authored = authored.slice(0, sigMatch.index);
+  }
+  return authored;
+}
+
 export function calculateComposeStats(text: string): { words: number; readingMinutes: number } {
-  const clean = String(text ?? '').trim();
+  const clean = stripQuotedAndSignatureForStats(text).trim();
   if (!clean) return { words: 0, readingMinutes: 0 };
   const cjk = clean.match(/[\u4e00-\u9fff]/gu) ?? [];
   const rest = clean.replace(/[\u4e00-\u9fff]/gu, ' ').trim();
@@ -106,6 +136,30 @@ export function escapeHtmlBasic(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+/**
+ * Convert a plain-text quoted block (`---------- 原始邮件 ----------` or
+ * `---------- 转发邮件 ----------` with `> ` prefixes) into clean semantic
+ * rich-editor HTML using only sanitizer-allowed tags.
+ */
+export function formatQuotedPlainBlockToHtml(block: string): string {
+  const normalized = String(block ?? '').replace(/\r\n?/gu, '\n');
+  const match = /^---------- (原始|转发)邮件 ----------(?:\n([\s\S]*))?$/u.exec(normalized);
+  if (!match) return '';
+  const heading = match[1] === '转发' ? '转发邮件' : '原始邮件';
+  const rawBody = match[2] ?? '';
+  const stripped = rawBody
+    .split('\n')
+    .map((line) => line.replace(/^> ?/u, ''))
+    .join('\n');
+  const paragraphs = stripped
+    .split(/\n{2,}/u)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => `<p>${escapeHtmlBasic(part).replaceAll('\n', '<br />')}</p>`)
+    .join('');
+  return `<blockquote class="ReferenceQuote"><p><strong>${heading}</strong></p>${paragraphs}</blockquote>`;
+}
+
 export function plainTextToComposeHtml(text: string): string {
   const normalized = String(text ?? '').replace(/\r\n?/gu, '\n');
   if (!normalized.trim()) return '';
@@ -113,6 +167,8 @@ export function plainTextToComposeHtml(text: string): string {
   const leadingEmpty = /^\n{2,}/u.test(normalized) || normalized.startsWith('\n');
   const htmlBlocks = blocks.map((block) => {
     if (!block) return '<p><br /></p>';
+    const quotedHtml = formatQuotedPlainBlockToHtml(block);
+    if (quotedHtml) return quotedHtml;
     if (block.startsWith('---------- ')) {
       return `<blockquote class="ReferenceQuote">${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</blockquote>`;
     }
@@ -126,6 +182,26 @@ export function plainTextToComposeHtml(text: string): string {
     htmlBlocks.unshift('<p><br /></p>');
   }
   return htmlBlocks.join('');
+}
+
+function serializeReferenceQuotePlain(innerText: string): string {
+  const normalized = String(innerText ?? '').replace(/\r\n?/gu, '\n').trim();
+  if (!normalized) return '';
+  if (normalized.startsWith('---------- 原始邮件 ----------') || normalized.startsWith('---------- 转发邮件 ----------')) {
+    return normalized;
+  }
+  const headingMatch = /^(原始邮件|转发邮件)(?:\n+([\s\S]*))?$/u.exec(normalized);
+  if (headingMatch) {
+    const divider = headingMatch[1] === '转发邮件' ? '---------- 转发邮件 ----------' : '---------- 原始邮件 ----------';
+    const body = (headingMatch[2] ?? '').trimEnd();
+    if (!body) return divider;
+    const quotedLines = body
+      .split('\n')
+      .map((line) => (line.startsWith('>') ? line : `> ${line}`))
+      .join('\n');
+    return `${divider}\n${quotedLines}`;
+  }
+  return normalized;
 }
 
 export function composeHtmlToPlainText(html: string): string {
@@ -154,7 +230,10 @@ export function composeHtmlToPlainText(html: string): string {
         if (tag === 'hr') return '\n---\n';
         const inner = Array.from(el.childNodes).map(walk).join('');
         if (tag === 'blockquote' || (tag === 'p' && el.classList?.contains('ReferenceQuote'))) {
-          return `\n\n${inner.trimEnd()}\n\n`;
+          const serialized = el.classList?.contains('ReferenceQuote')
+            ? serializeReferenceQuotePlain(inner)
+            : inner.trimEnd();
+          return `\n\n${serialized}\n\n`;
         }
         if (tag === 'p') {
           return `${inner}\n\n`;
@@ -174,7 +253,23 @@ export function composeHtmlToPlainText(html: string): string {
       // Fallback below.
     }
   }
-  return raw
+  const withRefQuotes = raw.replace(
+    /<blockquote\b[^>]*class="[^"]*\bReferenceQuote\b[^"]*"[^>]*>([\s\S]*?)<\/blockquote>/giu,
+    (_m, inner: string) => {
+      const innerPlain = inner
+        .replace(/<br\s*\/?>/giu, '\n')
+        .replace(/<\/p>/giu, '\n\n')
+        .replace(/<[^>]+>/gu, '')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&amp;', '&');
+      return `\n\n${serializeReferenceQuotePlain(innerPlain)}\n\n`;
+    },
+  );
+  return withRefQuotes
     .replace(/<br\s*\/?>/giu, '\n')
     .replace(/<blockquote[^>]*>/giu, '\n\n')
     .replace(/<\/(?:blockquote|p)>/giu, '\n\n')

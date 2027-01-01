@@ -901,9 +901,8 @@ export function Reader({
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
-    ? (paperOverride === 'light' ? '纸面：白纸 · 切换随主题' : '纸面：暗纸 · 切换随主题')
-    : (hostTheme === 'dark' ? '切换白纸' : '纸面：随主题');
-  const paperCompactLabel = effectivePaper === 'dark' ? '白纸' : '暗纸';
+    ? (paperOverride === 'light' ? '纸面：浅色纸面 · 切换随主题' : '纸面：深色纸面 · 切换随主题')
+    : (hostTheme === 'dark' ? '切换浅色纸面' : '切换深色纸面');
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
       replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
@@ -1029,17 +1028,6 @@ export function Reader({
                 <span>{message.triageState === 'done' ? '重开' : '已处理'}</span>
               </button>
             ) : null}
-            {!isSpam ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
-                title={paperToggleLabel}
-                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-              >
-                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                <span>{paperCompactLabel}</span>
-              </button>
-            ) : null}
             {showMoreMenu ? (
               <div className="fmail-more-wrap" ref={moreWrapRef}>
                 <button
@@ -1099,7 +1087,7 @@ export function Reader({
                       <button
                         type="button"
                         role="menuitem"
-                        className="fmail-more-option fmail-more-narrow-only"
+                        className="fmail-more-option"
                         onClick={() => {
                           setMoreOpen(false);
                           setPaperOverride((prev) => (prev ? null : oppositePaper));

@@ -995,13 +995,28 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         onClick={() => {
                           const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
                           if (selectedCard.sourceMessageId && typeof store.handoffToSession === 'function') {
+                            const wireTitle = String(selectedCard.sourceSubject || selectedCard.title)
+                              .replace(/[\r\n]+/gu, ' ')
+                              .replace(/\[/gu, '(')
+                              .replace(/\]/gu, ')')
+                              .trim()
+                              .slice(0, 120) || '关联邮件';
+                            const mailRef = `forge-mail:msg:${selectedCard.sourceMessageId}`;
                             void store.handoffToSession({
                               prompt: text,
+                              shortPrompt: `请结合这条知识卡片「${selectedCard.title}」与所附原邮件协助我处理后续工作。`,
+                              reference: {
+                                source: 'forge-mail',
+                                ref: mailRef,
+                                label: wireTitle,
+                                appearance: 'file',
+                                clipboardText: `邮件：${wireTitle}`,
+                              },
                               messageId: selectedCard.sourceMessageId,
                               ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
                               subject: selectedCard.sourceSubject || selectedCard.title,
                               spamState: 'clean',
-                              guidanceText: '已将知识卡片关联上下文填入对话草稿 · 请确认后发送',
+                              guidanceText: '已附带邮件引用并填入知识卡片草稿 · 请确认后发送',
                               mode: 'read',
                             }).then((outcome) => store.announce(
                               outcome === 'embedded'

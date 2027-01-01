@@ -336,7 +336,7 @@ test('issue #1410 A3/A4/A5: QuickOverlay never mutates global unread badge, labe
       }
       return null;
     }
-    if (node.type === 'button' && node.props?.className === 'fmail-quick-prompt-btn') return node;
+    if (node.type === 'button' && typeof node.props?.className === 'string' && node.props.className.includes('fmail-quick-bento-card')) return node;
     for (const ch of node.children ?? []) {
       const hit = findPromptBtn(ch);
       if (hit) return hit;
@@ -464,7 +464,7 @@ test('QuickOverlay anti-drift: pinned stays anchored in place without flying to 
     viewportHeight: 800,
     layoutMaxHeight: 560,
   });
-  assert.equal(clamped.left, 828);
+  assert.equal(clamped.left, 748);
   assert.equal(resolveRect({ anchorRect: { left: 10, top: 10, bottom: 38, width: 80, height: 28 }, viewportWidth: 720, viewportHeight: 800, layoutMaxHeight: 560 }), null);
   assert.equal(resolveRect({ anchorRect: { left: 0, top: 0, bottom: 0, width: 0, height: 0 }, viewportWidth: 1280, viewportHeight: 800, layoutMaxHeight: 560 }), null);
 });
@@ -501,10 +501,12 @@ test('M1 F21/F23: capsule data-open/sep/icon, overlay copy & elevated 1x border 
   const qText = collectText(qTree);
   assert.ok(!qText.includes('已固定右侧'), 'must replace outdated right-pin wording');
   assert.ok(qText.includes('固定展开'));
-  assert.ok(qText.includes('搜索与焦点'));
-  assert.ok(qText.includes('快捷指令'));
-  assert.ok(qText.includes('紧急与重要'));
-  assert.ok(qText.includes('紧急主送'));
+  assert.ok(qText.includes('高优'));
+  assert.ok(qText.includes('主送'));
   assert.ok(qText.includes('含附件'));
+  assert.ok(qText.includes('梳理今日重点'));
+  assert.ok(qText.includes('帮我起草回复'));
   assert.ok(qText.includes('原地展开右侧工作台'));
+  assert.ok(!qText.includes('紧急与重要'), 'compact segmented track uses 高优');
+  assert.ok(!qText.includes('紧急主送'), 'compact segmented track uses 主送');
 });

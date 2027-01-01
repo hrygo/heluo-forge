@@ -691,9 +691,19 @@ export interface ChatSendCardState {
   updatedAt: number;
 }
 
+export interface MailReferenceInsert {
+  source: string;
+  ref: string;
+  label: string;
+  appearance?: 'session' | 'file' | 'folder';
+  clipboardText?: string;
+}
+
 export interface MailHandoffPayload {
   [key: string]: unknown;
   prompt: string;
+  shortPrompt?: string;
+  reference?: MailReferenceInsert | null;
   messageId?: string;
   folderId?: string;
   subject?: string;
@@ -751,6 +761,8 @@ export interface MailEmbeddedChatState {
   linkedFolderId: string | null;
   linkedSubject: string | null;
   pendingPrompt: string | null;
+  pendingShortPrompt?: string | null;
+  pendingReference?: MailReferenceInsert | null;
   pendingPromptNonce: number;
   resumed: boolean;
   status: 'idle' | 'loading' | 'ready' | 'recovery' | 'unavailable' | 'error';
@@ -768,7 +780,10 @@ export interface MailEmbeddedChatBridge {
   listWorkspaceSessions(workspaceId: string): MailWorkspaceSessionSummary[];
   getWorkspaceMeta(workspaceId: string): { title: string; directory: string | null } | null;
   subscribeWorkspaceSessions(listener: () => void): () => void;
-  fillSessionDraft(reference: MailSessionReference, prompt: string): Promise<'draft' | 'unavailable'>;
+  fillSessionDraft(
+    reference: MailSessionReference,
+    prompt: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'unavailable'>;
 }
 
 export type MailMessageMenuActionId =
@@ -918,7 +933,9 @@ export interface MailSharedStore {
   setGlobalToastMounted?(mounted: boolean): void;
   setInputDockMounted?(mounted: boolean): void;
   setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;
-  handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
+  handoffToChatDraft?(
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'clipboard' | 'unavailable'>;
   handoffToSession?(payload: MailHandoffPayload): Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'>;
   refreshMailWorkspace?(): Promise<MailWorkspaceStatus | null>;
   ensureMailWorkspace?(): Promise<MailWorkspaceStatus | null>;

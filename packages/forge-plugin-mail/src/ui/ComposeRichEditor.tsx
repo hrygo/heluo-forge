@@ -527,17 +527,6 @@ export function ComposeRichEditor({
             <IconLink size={13} />
           </button>
           <button
-            type="button"
-            className="fmail-rich-btn fmail-rich-btn-text"
-            aria-label="清除格式"
-            title="清除所选文本格式"
-            disabled={richToolsDisabled}
-            onMouseDown={preventBlur}
-            onClick={() => runCommand('removeFormat')}
-          >
-            清除格式
-          </button>
-          <button
             ref={moreBtnRef}
             type="button"
             className="fmail-rich-btn fmail-rich-btn-text"

@@ -84,6 +84,7 @@ import {
   type MailListItem,
   type MailMessageSessionLink,
   type MailPendingNavigation,
+  type MailReferenceInsert,
   type MailSessionReference,
   type MailSharedStore,
   type MailShortcutCatalogEntry,
@@ -172,7 +173,9 @@ export function createMailStore(
     openRightPane?: (target: RightPaneTarget, sessionId?: string | null) => boolean;
     getActiveSessionId?: () => string | null;
     toggleRightPane?: (sessionId?: string | null) => boolean;
-    handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
+    handoffToChatDraft?: (
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) => Promise<'draft' | 'clipboard' | 'unavailable'>;
     handoffToSession?: (payload: MailHandoffPayload) => Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'>;
     consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
     editMailWorkspaceProject?: (workspaceId: string) => boolean;
@@ -193,6 +196,8 @@ export function createMailStore(
     linkedFolderId: null,
     linkedSubject: null,
     pendingPrompt: null,
+    pendingShortPrompt: null,
+    pendingReference: null,
     pendingPromptNonce: 0,
     resumed: false,
     status: 'idle',
@@ -864,10 +869,13 @@ export function createMailStore(
       }
       emit({ handoffGuidance: next });
     },
-    async handoffToChatDraft(text: string) {
+    async handoffToChatDraft(
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) {
       if (typeof hooks.handoffToChatDraft === 'function') {
-        return hooks.handoffToChatDraft(text);
+        return hooks.handoffToChatDraft(input);
       }
+      const text = typeof input === 'string' ? input : String(input?.prompt ?? '');
       return writeComposerDraft(null, text);
     },
     async handoffToSession(payload: MailHandoffPayload) {
@@ -1226,6 +1234,8 @@ export function apply(ctx: SlotContext): void {
     focus?: () => unknown;
     captureInsertion?: () => unknown;
     insertText?: (text: string, span: unknown) => boolean;
+    addReferences?: (refs: MailReferenceInsert[]) => boolean;
+    actions?: ComposerInputFace;
     requestDraftInitialization?: (p: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
   };
   let conversationRef: {
@@ -1409,15 +1419,75 @@ export function apply(ctx: SlotContext): void {
     return false;
   };
 
-  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
-  const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
-    const payload = String(text ?? '');
-    if (!payload) return 'unavailable';
-    try {
-      if (tryWriteFace(activeInputActions, payload)) {
+  const normalizeHandoffInput = (
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): { prompt: string; shortPrompt: string; reference: MailReferenceInsert | null } => {
+    if (typeof input === 'string') {
+      return { prompt: String(input ?? ''), shortPrompt: '', reference: null };
+    }
+    const prompt = String(input?.prompt ?? '');
+    const shortPrompt = typeof input?.shortPrompt === 'string' ? input.shortPrompt.trim() : '';
+    const ref = input?.reference && typeof input.reference.ref === 'string' && input.reference.ref
+      ? input.reference
+      : null;
+    return { prompt, shortPrompt, reference: ref };
+  };
+
+  /**
+   * Authoritative draft-only composer writer:
+   * When DSH exposes `addReferences`, inserts a native ReferenceChipNode plus
+   * concise prompt text (never raw email body, never calling `.submit()`).
+   * Otherwise writes the concise link+prompt fallback string.
+   */
+  const writeComposerReferenceAndPrompt = async (
+    target: ComposerInputFace | null | undefined,
+    spec: { prompt: string; shortPrompt: string; reference: MailReferenceInsert | null },
+  ): Promise<'draft' | 'unavailable'> => {
+    if (!target) return 'unavailable';
+    const actionFace = target.actions ?? target;
+    if (spec.reference && typeof target.addReferences === 'function') {
+      const inserted = target.addReferences([spec.reference]);
+      if (inserted === true) {
+        if (spec.shortPrompt) {
+          let wrote = false;
+          if (typeof actionFace.captureInsertion === 'function' && typeof actionFace.insertText === 'function') {
+            const span = actionFace.captureInsertion();
+            wrote = actionFace.insertText(spec.shortPrompt, span) === true;
+          }
+          if (!wrote && typeof actionFace.requestDraftInitialization === 'function') {
+            actionFace.requestDraftInitialization({ prompt: spec.shortPrompt, whenDraftExists: 'append' });
+            wrote = true;
+          }
+          if (!wrote) {
+            await writeComposerDraft(actionFace, spec.shortPrompt, { whenDraftExists: 'append', clipboard: null });
+          }
+        }
+        if (typeof actionFace.persistDraft === 'function') actionFace.persistDraft();
+        if (typeof target.focus === 'function') target.focus();
+        else if (typeof actionFace.focus === 'function') actionFace.focus();
         return 'draft';
       }
-      const inputSvc = conversationRef?.input;
+    }
+    const fallbackText = spec.prompt || spec.shortPrompt;
+    if (!fallbackText) return 'unavailable';
+    if (tryWriteFace(actionFace, fallbackText)) return 'draft';
+    const outcome = await writeComposerDraft(actionFace, fallbackText, { whenDraftExists: 'append', clipboard: null });
+    if (outcome === 'draft') {
+      if (typeof target.focus === 'function') target.focus();
+      else if (typeof actionFace.focus === 'function') actionFace.focus();
+      return 'draft';
+    }
+    return 'unavailable';
+  };
+
+  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
+  const handoffToChatDraft = async (
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+    const spec = normalizeHandoffInput(input);
+    const payload = spec.prompt || spec.shortPrompt;
+    if (!payload && !spec.reference) return 'unavailable';
+    try {
       const liveHostSid = typeof sessionsRef?.getActiveSessionId === 'function'
         ? sessionsRef.getActiveSessionId()
         : (sessionsRef?.activeSessionId ?? null);
@@ -1425,11 +1495,25 @@ export function apply(ctx: SlotContext): void {
         ?? sidebarRightRef?.mounted?.getSnapshot?.()
         ?? liveHostSid
         ?? lastCapsuleSessionId;
+      const inputSvc = conversationRef?.input;
+      // Prefer native ReferenceChipNode insertion via SessionInputShell when handing off an email reference.
+      if (spec.reference && inputSvc && activeSid) {
+        const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
+        if (binding?.ctx && typeof inputSvc.for === 'function') {
+          const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
+            return 'draft';
+          }
+        }
+      }
+      if (activeInputActions && (await writeComposerReferenceAndPrompt(activeInputActions, spec)) === 'draft') {
+        return 'draft';
+      }
       if (inputSvc && activeSid) {
         const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
         if (binding?.ctx && typeof inputSvc.for === 'function') {
           const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
-          if (tryWriteFace(boundFace, payload)) {
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
             return 'draft';
           }
         }
@@ -1444,7 +1528,7 @@ export function apply(ctx: SlotContext): void {
         }
         if (typeof inputSvc.for === 'function') {
           const target = inputSvc.for(activeSid) as ComposerInputFace | null;
-          if (tryWriteFace(target, payload)) {
+          if ((await writeComposerReferenceAndPrompt(target, spec)) === 'draft') {
             return 'draft';
           }
           if (target && typeof target.requestDraftInitialization === 'function') {
@@ -1603,29 +1687,27 @@ export function apply(ctx: SlotContext): void {
     return null;
   };
 
-  const writeDraftToSessionId = async (targetSid: string | null, prompt: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+  const writeDraftToSessionId = async (
+    targetSid: string | null,
+    input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+  ): Promise<'draft' | 'clipboard' | 'unavailable'> => {
     if (!targetSid) return 'unavailable';
+    const spec = normalizeHandoffInput(input);
     const inputSvc = conversationRef?.input;
     if (!inputSvc) return 'unavailable';
     try {
       const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(targetSid) : null;
       if (binding?.ctx && typeof inputSvc.for === 'function') {
         const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
-        if (boundFace) {
-          const outcome = await writeComposerDraft(boundFace, prompt, { whenDraftExists: 'append', clipboard: null });
-          if (outcome === 'draft') return 'draft';
-        }
+        if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') return 'draft';
       }
       if (binding && typeof inputSvc.requestDraftInitialization === 'function') {
-        const res = inputSvc.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' });
+        const res = inputSvc.requestDraftInitialization(binding, { prompt: spec.prompt, whenDraftExists: 'append' });
         if (res !== 'blocked') return 'draft';
       }
       if (typeof inputSvc.for === 'function') {
         const face = inputSvc.for(targetSid) as ComposerInputFace | null;
-        if (face) {
-          const outcome = await writeComposerDraft(face, prompt, { whenDraftExists: 'append', clipboard: null });
-          if (outcome === 'draft') return 'draft';
-        }
+        if ((await writeComposerReferenceAndPrompt(face, spec)) === 'draft') return 'draft';
       }
     } catch {
       // Ignore draft write error on unmounted session.
@@ -1763,9 +1845,12 @@ export function apply(ctx: SlotContext): void {
         }
       };
     },
-    async fillSessionDraft(reference: MailSessionReference, prompt: string) {
-      const payload = String(prompt ?? '');
-      if (!payload) return 'unavailable';
+    async fillSessionDraft(
+      reference: MailSessionReference,
+      input: string | { prompt: string; shortPrompt?: string; reference?: MailReferenceInsert | null },
+    ) {
+      const spec = normalizeHandoffInput(input);
+      if (!spec.prompt && !spec.shortPrompt && !spec.reference) return 'unavailable';
       try {
         if (reference.ready) await reference.ready;
       } catch {
@@ -1780,16 +1865,21 @@ export function apply(ctx: SlotContext): void {
         const effectiveInput = convFromScope?.input ?? inputSvc;
         if (scope && typeof effectiveInput.for === 'function') {
           const face = effectiveInput.for(scope) as ComposerInputFace | null;
-          if (face) {
-            const outcome = await writeComposerDraft(face, payload, { whenDraftExists: 'append', clipboard: null });
-            if (outcome === 'draft') {
-              if (typeof face.focus === 'function') face.focus();
-              return 'draft';
-            }
+          if ((await writeComposerReferenceAndPrompt(face, spec)) === 'draft') {
+            return 'draft';
+          }
+        }
+        if (binding?.ctx && typeof effectiveInput.for === 'function') {
+          const boundFace = effectiveInput.for(binding.ctx) as ComposerInputFace | null;
+          if ((await writeComposerReferenceAndPrompt(boundFace, spec)) === 'draft') {
+            return 'draft';
           }
         }
         if (binding && typeof effectiveInput.requestDraftInitialization === 'function') {
-          const res = effectiveInput.requestDraftInitialization(binding, { prompt: payload, whenDraftExists: 'append' });
+          const res = effectiveInput.requestDraftInitialization(binding, {
+            prompt: spec.prompt || spec.shortPrompt,
+            whenDraftExists: 'append',
+          });
           if (res !== 'blocked') {
             if (scope && typeof effectiveInput.for === 'function') {
               (effectiveInput.for(scope) as ComposerInputFace | null)?.focus?.();
@@ -1831,6 +1921,8 @@ export function apply(ctx: SlotContext): void {
           linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
           linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
           pendingPrompt: prompt,
+          pendingShortPrompt: clonedPayload.shortPrompt ?? null,
+          pendingReference: clonedPayload.reference ?? null,
           pendingPromptNonce: (cur?.pendingPromptNonce ?? 0) + 1,
           resumed: false,
           error: null,
@@ -1889,6 +1981,8 @@ export function apply(ctx: SlotContext): void {
             linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
             linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
             pendingPrompt: prompt,
+            pendingShortPrompt: clonedPayload.shortPrompt ?? null,
+            pendingReference: clonedPayload.reference ?? null,
             pendingPromptNonce: nextNonce,
             resumed,
             status: 'ready',
@@ -1958,7 +2052,11 @@ export function apply(ctx: SlotContext): void {
         }
         if (!effectiveSid) bindSessionState(null);
         if (effectiveSid) {
-          await writeDraftToSessionId(effectiveSid, prompt);
+          await writeDraftToSessionId(effectiveSid, {
+            prompt,
+            shortPrompt: clonedPayload.shortPrompt,
+            reference: clonedPayload.reference ?? null,
+          });
         }
         return 'session';
       } catch {
@@ -1986,7 +2084,11 @@ export function apply(ctx: SlotContext): void {
         // Fall through to current-session draft fallback.
       }
     }
-    const fallbackOutcome = await handoffToChatDraft(prompt);
+    const fallbackOutcome = await handoffToChatDraft({
+      prompt,
+      shortPrompt: clonedPayload.shortPrompt,
+      reference: clonedPayload.reference ?? null,
+    });
     if (fallbackOutcome === 'draft') {
       bindSessionState(activeSessionIdFromCapsule ?? lastCapsuleSessionId ?? null);
     }
