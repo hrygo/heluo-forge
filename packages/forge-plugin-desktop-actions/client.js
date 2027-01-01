@@ -163,21 +163,94 @@ window.__ModuleLoader__.load({
 
       const keyOf = (request) => `${request.action}\u0000${request.paths.join('\u0000')}`;
 
+      function readEnvironmentsState() {
+        const envSource = services.workspaces?.environments;
+        // Transitional fallback: only when the environments observable does not
+        // exist on the host service at all may workspace.path stand in once list is ready.
+        if (envSource === undefined) {
+          return { available: false, ready: true, rawCount: 0, byId: new Map() };
+        }
+        if (typeof envSource?.getSnapshot !== 'function') {
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
+        }
+        const raw = envSource.getSnapshot();
+        if (raw === null || raw === undefined) {
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
+        }
+        let entries;
+        if (Array.isArray(raw)) {
+          entries = raw;
+        } else if (typeof raw === 'object' && (raw.phase === undefined || raw.phase === 'ready') && Array.isArray(raw.items)) {
+          entries = raw.items;
+        } else {
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
+        }
+        const byId = new Map();
+        for (const entry of entries) {
+          const id = typeof entry?.environmentId === 'string' && entry.environmentId !== ''
+            ? entry.environmentId
+            : (typeof entry?.id === 'string' && entry.id !== '' ? entry.id : null);
+          if (!id || !Array.isArray(entry.resources)) continue;
+          const dirs = [];
+          const seen = new Set();
+          for (const res of entry.resources) {
+            if (res?.kind !== 'dir' || typeof res.path !== 'string' || res.path === '') continue;
+            const key = foldCase(stripTrailingSlashes(res.path));
+            if (seen.has(key)) continue;
+            seen.add(key);
+            dirs.push(res.path);
+          }
+          byId.set(id, dirs);
+        }
+        return { available: true, ready: true, rawCount: entries.length, byId };
+      }
+
       function workspaceItems() {
         const list = services.workspaces?.list?.getSnapshot?.();
-        return Array.isArray(list?.items) ? list.items.filter((item) => item && typeof item.workspaceId === 'string' && typeof item.path === 'string') : [];
+        if (!Array.isArray(list?.items)) return [];
+        const envState = readEnvironmentsState();
+        const result = [];
+        for (const item of list.items) {
+          if (!item || typeof item.workspaceId !== 'string') continue;
+          let directories = [];
+          if (envState.available) {
+            const envId = typeof item.defaultEnvironmentId === 'string' ? item.defaultEnvironmentId : '';
+            if (envId && envState.byId.has(envId)) {
+              directories = envState.byId.get(envId);
+            }
+          } else if (typeof item.path === 'string' && item.path !== '') {
+            directories = [item.path];
+          }
+          if (directories.length === 0) continue;
+          result.push({ ...item, directories });
+        }
+        return result;
+      }
+
+      function deepestRootIn(directories, target) {
+        let best = null;
+        let bestLength = -1;
+        for (const root of Array.isArray(directories) ? directories : []) {
+          const contained = pathInside(root, target);
+          if (!contained.inside) continue;
+          const length = stripTrailingSlashes(root).length;
+          if (length > bestLength) {
+            best = { root, relative: contained.relative, length };
+            bestLength = length;
+          }
+        }
+        return best;
       }
 
       function containingWorkspace(target) {
         let best = null;
         let bestLength = -1;
         for (const workspace of workspaceItems()) {
-          const contained = pathInside(workspace.path, target);
-          if (!contained.inside) continue;
-          const length = stripTrailingSlashes(workspace.path).length;
-          if (length > bestLength) {
-            best = { workspace, relative: contained.relative };
-            bestLength = length;
+          const hit = deepestRootIn(workspace.directories, target);
+          if (!hit) continue;
+          if (hit.length > bestLength) {
+            best = { workspace, matchedRoot: hit.root, relative: hit.relative };
+            bestLength = hit.length;
           }
         }
         return best;
@@ -185,7 +258,9 @@ window.__ModuleLoader__.load({
 
       function exactWorkspace(target) {
         for (const workspace of workspaceItems()) {
-          if (pathInside(workspace.path, target).relative === '') return workspace;
+          for (const root of workspace.directories) {
+            if (pathInside(root, target).relative === '') return workspace;
+          }
         }
         return null;
       }
@@ -215,11 +290,16 @@ window.__ModuleLoader__.load({
         return best;
       }
 
-      function mentionFor({ absolutePath, kind, workspace }) {
+      function mentionFor({ absolutePath, kind, workspace, matchedRoot }) {
         let mentionPath = absolutePath;
         if (workspace !== null) {
-          const contained = pathInside(workspace.path, absolutePath);
-          if (contained.inside) mentionPath = contained.relative === '' ? '.' : contained.relative;
+          if (typeof matchedRoot === 'string' && matchedRoot !== '') {
+            const contained = pathInside(matchedRoot, absolutePath);
+            if (contained.inside) mentionPath = contained.relative === '' ? '.' : contained.relative;
+          } else {
+            const hit = deepestRootIn(workspace.directories ?? (typeof workspace.path === 'string' ? [workspace.path] : []), absolutePath);
+            if (hit) mentionPath = hit.relative === '' ? '.' : hit.relative;
+          }
         }
         const mention = formatFileMention({ path: mentionPath, kind });
         if (mention === undefined) return null;
@@ -290,10 +370,15 @@ window.__ModuleLoader__.load({
         }
         const containing = containingWorkspace(folder);
         if (containing !== null) {
-          const choice = await ui.ask({ folder, workspacePath: containing.workspace.path });
+          const choice = await ui.ask({ folder, workspacePath: containing.matchedRoot });
           if (choice === 'cancel' || disposed) return;
           if (choice === 'reuse') {
-            const mention = mentionFor({ absolutePath: folder, kind: 'directory', workspace: containing.workspace });
+            const mention = mentionFor({
+              absolutePath: folder,
+              kind: 'directory',
+              workspace: containing.workspace,
+              matchedRoot: containing.matchedRoot,
+            });
             await openNewSession(containing.workspace.workspaceId, [mention]);
             return;
           }
@@ -311,7 +396,12 @@ window.__ModuleLoader__.load({
           ui.notify(t('error.noWorkspace'));
           return;
         }
-        const mentions = located.map(({ path }) => mentionFor({ absolutePath: path, kind: 'file', workspace: target }));
+        const mentions = located.map(({ path, containing }) => mentionFor({
+          absolutePath: path,
+          kind: 'file',
+          workspace: target,
+          matchedRoot: containing?.workspace.workspaceId === target.workspaceId ? containing.matchedRoot : undefined,
+        }));
         await openNewSession(target.workspaceId, mentions);
       }
 
@@ -353,18 +443,31 @@ window.__ModuleLoader__.load({
           || typeof input?.setDraft === 'function'
           || typeof input?.for === 'function';
         const workspaceList = services.workspaces?.list?.getSnapshot?.();
-        // On a cold start the host hydrates the workspace list after the page
-        // mounts; waiting for its ready phase avoids a false "no workspace" toast.
+        // On a cold start the host hydrates both workspaces.list and
+        // workspaces.environments asynchronously; waiting until both snapshots
+        // have arrived avoids false "no workspace" or duplicate-create outcomes.
         const workspacesReady = workspaceList !== null
           && workspaceList !== undefined
           && (workspaceList.phase === undefined || workspaceList.phase === 'ready')
           && Array.isArray(workspaceList.items);
+        const envState = readEnvironmentsState();
+        const hasReferencedEnv = workspaceList?.items?.some((item) => (
+          typeof item?.defaultEnvironmentId === 'string' && item.defaultEnvironmentId !== ''
+        )) === true;
+        // Wait while environments snapshot is still an unhydrated empty list despite
+        // workspaces referencing defaultEnvironmentId; once environment records arrive,
+        // a single dangling/malformed workspace must not lock out healthy workspaces.
+        const envHydrated = !envState.available || (
+          envState.ready
+          && (!hasReferencedEnv || envState.rawCount > 0)
+        );
         return typeof services.uiWorkspace?.openWorkspace === 'function'
           && typeof services.sessions?.binding === 'function'
           && canWriteDraft
           && typeof services.workspaces?.create === 'function'
           && typeof services.workspaces?.list?.getSnapshot === 'function'
-          && workspacesReady;
+          && workspacesReady
+          && envHydrated;
       }
 
       /** The page dispatcher: answers true only after taking the action into its queue. */

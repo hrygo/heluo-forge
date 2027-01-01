@@ -140,7 +140,8 @@
 
 ### 接口与客户端生命周期
 
-- 同源管理 API 只经宿主 Connection 的唯一 `connection.admit` 准入：在同一注入作用域声明 `connection` 与 `connection.authentication`，由 `admit` 同步应用 Host/Origin 来源策略与凭据校验。回答 `{ peer }` 且 `peer.principal.kind === 'owner'` 才放行；其他已构造的 peer 返回 403，`{ rejection: 401 | 403 }` 按原状态拒绝；`connection` 或 `admit` 缺失、调用异常、异步返回、格式不合法的回答或其他拒绝值均 fail closed 返回 503。没有 `connection.authentication.authenticate` 或 `connection.requestRejection` 回退，`authentication` 仅作为 `admit` 的内部依赖。自定义 `x-forge-iam-request` 头只作 CSRF 意图校验，不替代身份认证。回环桥 `/api/forge-iam/bridge/token` 不走 Connection，须验证回环来源与存储中的能力值；回调使用 `state`/PKCE 并保留自己的 Host 校验。
+- 同源管理 API 只经宿主 Connection 的唯一 `connection.admit` 准入：在同一注入作用域声明 `connection` 与 `connection:authentication`（Cordis 4.3 冒号关联服务键），由 `admit` 同步应用 Host/Origin 来源策略与凭据校验。回答 `{ peer }` 且 `peer.principal.kind === 'owner'` 才放行；其他已构造的 peer 返回 403，`{ rejection: 401 | 403 }` 按原状态拒绝；`connection` 或 `admit` 缺失、调用异常、异步返回、格式不合法的回答或其他拒绝值均 fail closed 返回 503。没有旧鉴权接口回退，`authentication` 仅作为 `admit` 的内部依赖。自定义 `x-forge-iam-request` 头只作 CSRF 意图校验，不替代身份认证。回环桥 `/api/forge-iam/bridge/token` 不走 Connection，须验证回环来源与存储中的能力值；回调使用 `state`/PKCE 并保留自己的 Host 校验。
+- 企业辅助模型接管（DSH 0.4）：不向用户开放辅助模型配置；通过动态绑定宿主 `auxiliaryModel` 服务，在未配置 `config.auxiliaryModel`（发布配置 `plugin.iam.auxiliaryModel` 默认留空）时使 `session-title`、`timeline-report`、`translation` 自动跟随用户选择的默认模型（未就绪时回退会话主模型 `'primary'`，`auto-review` 固定 `'primary'`），后续企业统一设置 `plugin.iam.auxiliaryModel` 后自动固定走该模型。受管模型运行时仅对携带上述四类 `purpose` 的请求放行网关目录中可流式的 `auxiliaryModel`，不将其自动写入用户 `modelOptions`、默认主模型或 `listModels`；官方四条 `auxiliary-model-*` 偏好行与 `ui-settings-models` 由企业底座停用。
 - 插件卸载清理由 `ctx.effect` 登记：Cordis 4 对普通 `function apply` 走构造器分支，不收集返回值，因此 `service.dispose()`、撤销 `ctx.iam` 与停止 webServer fiber 都必须显式登记，否则禁用/重载只撤销路由注册，不会清理运行时状态。
 - 界面使用宿主主题 token（`--dsw-alias-*`）；包内 `locale/{en,zh}.json` 与 `icon.svg` 提供插件管理面的显示元数据；`icon.svg` 直接取自预置品牌资产 `docs/assets/branding/cyber-long/components/forge-iam-symbol.svg`，逐字节一致，不另绘，界面文案仍是硬编码中文。
 

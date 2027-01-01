@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="276" viewBox="0 0 760 276" role="img" aria-labelledby="title desc">
+  <title id="title">U0 导入 DSH 前状态版本门禁与惰性迁移纯 v2 快照保护流程</title>
+  <desc id="desc">产品托管嵌入入口 services/forge-desktop/src/embedded-cli.mjs 在动态导入 DSH 模块前执行 ensureUpgradeState，扫描 workspace.json 与 schedule.json 的 unit.version。若全部大于等于 3，或在 workspace 为 v3、schedule 惰性保持 v2 的混合态下命中已校验纯 v2 快照，则免写放行并保护原始纯 v2 快照；若首次检出低于 3 的旧版文件，则校验 2 倍空间加 1MiB 余量、原子写盘并 fsync 快照与 current.json，失败则以 UPGRADE_STATE_FAILED 闭合阻断启动。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-main { font-size: 14.5px; font-weight: 500; fill: #182230; }
+    .t-sub { font-size: 12.5px; fill: #556070; }
+    .edge-seg { fill: none; stroke: #2D3748; stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; }
+    .edge-arr { fill: none; stroke: #2D3748; stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; marker-end: url(#u0-caret); }
+  </style>
+  <defs>
+    <marker id="u0-caret" viewBox="0 0 10 10" refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 3 1.2 L 7.5 5 L 3 8.8" fill="none" stroke="#2D3748" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="275" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <rect x="24" y="98" width="176" height="80" rx="40" fill="#EFECE6" stroke="#9EA5B0" stroke-width="1" />
+  <text class="t-main" x="112" y="127" text-anchor="middle" dominant-baseline="central">导入 DSH 前门禁</text>
+  <text class="t-sub" x="112" y="149" text-anchor="middle" dominant-baseline="central">扫描两份状态版本号</text>
+
+  <line class="edge-arr" x1="208" y1="138" x2="236" y2="138" />
+
+  <path d="M 340.5 85.4 Q 356 77 371.5 85.4 L 456.5 130.6 Q 472 138 456.5 145.4 L 371.5 190.6 Q 356 199 340.5 190.6 L 255.5 145.4 Q 240 138 255.5 130.6 Z" fill="#DCEEFF" stroke="#2575FC" stroke-width="1.4" />
+  <text class="t-main" x="356" y="127" text-anchor="middle" dominant-baseline="central">状态版本与快照判定</text>
+  <text class="t-sub" x="356" y="149" text-anchor="middle" dominant-baseline="central">是否需新建升级前快照</text>
+
+  <path class="edge-seg" d="M 356 69 L 356 68 Q 356 52 372 52 L 414 52" />
+  <rect x="422" y="40" width="104" height="24" rx="12" fill="#EFECE6" stroke="#9EA5B0" stroke-width="0.9" />
+  <text class="t-sub" x="474" y="52" text-anchor="middle" dominant-baseline="central">全 ≥ 3 或复用纯 v2</text>
+  <line class="edge-arr" x1="534" y1="52" x2="552" y2="52" />
+
+  <rect x="560" y="16" width="176" height="76" rx="38" fill="#DCF3E4" stroke="#228A49" stroke-width="1.2" />
+  <text class="t-main" x="648" y="43" text-anchor="middle" dominant-baseline="central">零开销放行启动</text>
+  <text class="t-sub" x="648" y="65" text-anchor="middle" dominant-baseline="central">保护纯 v2 原始备份</text>
+
+  <path class="edge-seg" d="M 356 207 L 356 208 Q 356 224 372 224 L 414 224" />
+  <rect x="422" y="212" width="104" height="24" rx="12" fill="#EFECE6" stroke="#9EA5B0" stroke-width="0.9" />
+  <text class="t-sub" x="474" y="224" text-anchor="middle" dominant-baseline="central">首次检出旧版 v2</text>
+  <line class="edge-arr" x1="534" y1="224" x2="552" y2="224" />
+
+  <rect x="560" y="184" width="176" height="76" rx="38" fill="#FFFFFF" stroke="#7A8390" stroke-width="1.2" />
+  <text class="t-main" x="648" y="211" text-anchor="middle" dominant-baseline="central">原子 fsync 写快照</text>
+  <text class="t-sub" x="648" y="233" text-anchor="middle" dominant-baseline="central">失败则闭合阻断迁移</text>
+</svg>

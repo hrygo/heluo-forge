@@ -66,7 +66,7 @@
 | 企业底座 `@heluo/forge-enterprise-bundle` | peer / 装配门 | 源码 `workspace:*`；产物精确到 `0.1.0`，补丁门 `forgeEnterpriseBase@0.1.0` | 同一 Profile 缺底座或版本不匹配时 `cordis:group` 门不装配插件行，入口不出现 |
 | 企业底座公布的 `meeting` 命名空间 | 配置 | `plugin.meeting.serverUrl`，见 §5.1 | 未配置时面板显示「服务地址未配置」并提示联系管理员；不回落到别的来源 |
 | DSH 宿主 `iam`（底座内件 `forge-iam`） | 宿主服务 | `engines.dsh` 跟随仓库根 `.dsh-version` | IAM 缺失、停用或未就绪时一律拒绝入会与共享（`MEETING_IAM_REQUIRED`），不以缓存、本机登录态或其他凭据替代 |
-| DSH 宿主 `webServer`、`connection`（+ `connection.authentication`） | 宿主服务 | 同上 | `webServer` 缺失时本机端点不挂载，面板停在「本机宿主暂不可用」；`connection` 缺失或异常时端点返回 503 |
+| DSH 宿主 `webServer`、`connection`（+ `connection:authentication`） | 宿主服务 | 同上 | `webServer` 缺失时本机端点不挂载，面板停在「本机宿主暂不可用」；`connection` 缺失或异常时端点返回 503 |
 | DSH 宿主 `slots`、`locale`、`layout` | 宿主服务（Client） | 同上 | 面板、左侧栏入口与对话入口不渲染；Host 半不受影响 |
 | 桌面壳屏幕采集放行 | 宿主能力（可选） | Electron `44.11.5`（仓库锁定版） | Client 只在页面运行于 Electron（`navigator.userAgent` 含 `Electron/`）且存在 `getDisplayMedia` 时提供共享；否则点击后说明「当前环境不支持在应用内共享屏幕」，不提供浏览器替代入口。是否放行与用哪个来源由壳决定：macOS 15 及以上走系统选择器，其余平台走壳自绘选择器 |
 | 会议服务（mediasoup SFU + Socket.IO） | 外部系统 | 服务端 `socket.io 4.x`、`mediasoup 3.x`；客户端固定 `socket.io-client 4.8.1` 与 `mediasoup-client 3.18.3`（与现有网页端锁定版本一致） | 不可达或超时返回 `MEETING_SERVER_UNREACHABLE`，可重试 |
@@ -78,10 +78,10 @@
 | 形态 | 下游单安装单元：Host 插件（`src/index.mjs`，导出 `name: 'forge-meeting'`）+ Client 插件（`lib/client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-meeting`）；角色为 consumer，可经插件市场安装或随员工包交付 |
 | 运行位置 | Host 在本机 DSH Host 进程，只提供本机端点；Client 在渲染端，直接连接会议服务（WebSocket 信令与 SFU 媒体）。Host 不接触媒体与信令 |
 | 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Client 以 TypeScript 编写，界面写在仓库的界面框架 `@heluo/forge-ui` 上（[CORP-DSH-DESIGN-043](../plugin-ui-framework.md)），经 `esbuild` 打成单个 `lib/client.js`：框架在构建期内联，React 取自宿主（`require('react')`），不自带 React 副本 |
-| 使用的 seam 或服务 | Host：`webServer`（本机端点，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`forgeEnterpriseBase`（`meeting` 命名空间）、`iam`（`getSession()` 与 `getView()`）。Client：`slots`（`main` 面板、`sidebar.panellist`、`conversation.input.left` 与 `shell.overlay`）、`locale`、`layout` |
+| 使用的 seam 或服务 | Host：`webServer`（本机端点，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection:authentication`（访问准入）、`forgeEnterpriseBase`（`meeting` 命名空间）、`iam`（`getSession()` 与 `getView()`）。Client：`slots`（`main` 面板、`sidebar.panellist`、`conversation.input.left` 与 `shell.overlay`）、`locale`、`layout` |
 | 配置与密钥来源 | 非密钥配置：发布配置文档 `plugin.meeting.serverUrl` → `enterprise-config.mjs` 声明 → `build-employee-package.mjs` 校验 → 员工包 `enterprise-config.json` → 底座 `forgeEnterpriseBase.meeting`。本插件不需要密钥 |
 | 不修改的核心 | 不改 DSH 宿主、企业底座、其他插件；不注册 Agent 工具、命令或设置页；不提供后台常驻进程 |
-| 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }`，其 `config:` 下挂插件子行，子行显式写中性 `config: {}`。代码侧 `inject` 只声明硬依赖 `webServer`、`connection`、`connection.authentication` 与 `forgeEnterpriseBase`；`apply()` 不返回业务对象，清理经 `ctx.effect` 注册 |
+| 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }`，其 `config:` 下挂插件子行，子行显式写中性 `config: {}`。代码侧 `inject` 只声明硬依赖 `webServer`、`connection`、`connection:authentication` 与 `forgeEnterpriseBase`；`apply()` 不返回业务对象，清理经 `ctx.effect` 注册 |
 
 **构建步骤的取舍**：仓库约定 Client 为单个注册 bundle；本插件需要打包 `mediasoup-client` 与 `socket.io-client` 两个运行依赖，无法以手写单文件维护，因此沿用技能管理器的做法——`src/client/` 下的 TypeScript 源码经包内 `scripts/build.mjs` 生成 `lib/client.js`（约 440 KB）与 `lib/THIRD-PARTY-NOTICES.txt`（所带第三方包的许可清单），`scripts/check-generated.mjs` 核对源码与产物一致，根 `check:static` 以 `check:meeting` 执行该核对与类型检查。构建只去掉空白与注释，不改写语句与函数名：第三方库的注释里带有形似内网地址的示例，而产物要过提交前的敏感扫描；保留函数名则让用户机器上的报错堆栈仍能指到出错的函数。打包与核对调用 `@heluo/forge-ui/build` 的预设（`buildPluginClientBundle`、`checkGeneratedArtifacts`），对外部模块的处理与产物规范由它定；本插件只追加「去空白与注释」一项。第三方声明由包内 `scripts/build-notices.mjs` 收集，不用预设自带的那一份：`socket.io-client` 的 `build/esm` 目录里带着一份版本号较旧的自述文件，框架的收集器停在这份文件上，会去找一份不存在的许可；两份收集器读取与脱敏的规则相同。构建产物随源码入库，出包不执行插件脚本。两个运行依赖与界面框架只声明在 `devDependencies`，只进 Client bundle。
 

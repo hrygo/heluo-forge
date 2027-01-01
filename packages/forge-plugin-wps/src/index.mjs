@@ -76,7 +76,7 @@ export function apply(ctx, rawConfig = {}) {
   const enterpriseBase = pickService(ctx, 'forgeEnterpriseBase');
   /*
    * 界面数据端点的访问准入：只允许本机所有者（`connection.admit`）。
-   * 声明 `connection.authentication` 是严格注入代理的要求——admit 内部会读它。
+   * 声明 `connection:authentication` 是严格注入代理的要求——admit 内部会读它。
    * 拿不到 connection 时一律 503（fail closed），不退化成"只靠凭据"。
    */
   const connectionAdmission = bindConnectionAdmission(ctx);

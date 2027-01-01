@@ -65,10 +65,14 @@ function fixture({ tokenFailure = null, logFailure, diagnoseFailure, finishFailu
       }
     },
   };
-  let adapter; let guard;
+  let adapter; let guard; let finishHook;
   const host = {
     llm: { registerAdapter(routes, value) { adapter = value; return () => { }; } },
-    on(name, callback) { if (name === 'llm/stream') guard = callback; return () => { }; },
+    on(name, callback) {
+      if (name === 'llm/stream') guard = callback;
+      if (name === 'agent/request-finish') finishHook = callback;
+      return () => { };
+    },
     emit() { },
   };
   // One transport models the gateway: it follows the request signal, counts the
@@ -192,7 +196,7 @@ function fixture({ tokenFailure = null, logFailure, diagnoseFailure, finishFailu
     },
   });
   return {
-    iam, runtime, get adapter() { return adapter; }, get guard() { return guard; }, get builds() { return builds; },
+    iam, runtime, get adapter() { return adapter; }, get guard() { return guard; }, get finishHook() { return finishHook; }, get builds() { return builds; },
     get attempts() { return attempts; }, get requests() { return requests; },
     get discover() { return discover; }, get credential() { return credential; }, get lastSignal() { return lastSignal; },
     setConnection(next) { connection = { ...connection, ...next }; },
@@ -1417,4 +1421,29 @@ test('nested streams record a gateway credential revocation once', async t => {
   assert.equal(failureOf(result), 'ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED');
   assert.equal(events.length, 1);
   assert.equal(events[0].code, 'ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED');
+});
+
+test('agent/request-finish subscribes to DSH 0.4 unified hook and ignores non-retryable finishes without beforeResend', async t => {
+  const f = fixture({ finishFailureCode: 'ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED' });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(typeof f.finishHook, 'function');
+  const controller = new AbortController();
+  const result = await chunks(f.guard({ ...options, signal: controller.signal }, () => f.adapter.stream({ ...options, signal: controller.signal })));
+  const failure = finishOf(result).failure;
+  assert.equal(failure.code, 'ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED');
+  const errAction = await f.finishHook({
+    config: { provider: options.provider },
+    signal: controller.signal,
+    reason: { kind: 'error', failure },
+  }, async () => undefined);
+  assert.equal(errAction, undefined);
+  for (const kind of ['stop', 'length', 'tool-calls', 'aborted']) {
+    const pass = await f.finishHook({
+      config: { provider: options.provider },
+      signal: controller.signal,
+      reason: { kind },
+    }, async () => undefined);
+    assert.equal(pass, undefined);
+  }
 });

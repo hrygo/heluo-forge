@@ -26,6 +26,7 @@ export const TARGETS = Object.freeze({
   'mac-x64': Object.freeze({ platform: 'darwin', arch: 'x64' }),
   'linux-x64': Object.freeze({ platform: 'linux', arch: 'x64' }),
   'linux-arm64': Object.freeze({ platform: 'linux', arch: 'arm64' }),
+  'win-arm64': Object.freeze({ platform: 'win32', arch: 'arm64' }),
 });
 
 const SHA256 = /^[0-9a-f]{64}$/u;

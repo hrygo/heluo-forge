@@ -1,7 +1,8 @@
-# @heluo/forge-enterprise-bundle 的基础补丁层（CORP-DSH-DESIGN-004）。
+# @heluo/forge-enterprise-bundle 的基础补丁层（CORP-DSH-DESIGN-004 / CORP-DSH-PLAN-052）。
 #
 # 本包是面向全体企业成员的「企业账号与模型」通用底座：只负责官方账号/模型/明文凭据七行停用（O3）、
-# 系统钥匙串加密凭据存储、共享策略目录、企业 IAM（含 AI 网关与模型目录管理）与压缩预算。
+# 官方辅助模型任务偏好停用与候选清空（D5）、系统钥匙串加密凭据存储、共享策略目录、
+# 企业 IAM（含 AI 网关、模型目录管理与固定辅助模型偏好）以及压缩与 CUA 默认钩子。
 # 研发工作台、DevOps（DOP）、Gitee 与交付规范等研发扩展能力已拆分为独立预装包
 # `@heluo/forge-engineering-bundle`（CORP-DSH-DESIGN-019），互不强耦合。
 #
@@ -23,10 +24,35 @@
 - id: llm-deepseek
   disabled: true
 
-# 企业模型由 IAM 内的受控适配器提供，关闭自由添加网关和独立 Key 的入口。
+# 企业模型由 IAM 内的受控适配器提供，关闭自由添加网关和独立 Key 的入口；
+# DSH 0.4 的共享辅助模型与四类任务的模型设置入口也由 ui-settings-models 统一挂载，保持停用。
 - id: llm-pi-ai
   disabled: true
 - id: ui-settings-models
+  disabled: true
+
+# 企业接管 DSH 0.4 辅助模型（CORP-DSH-PLAN-052 D5 / U9）：
+# 清空官方共享辅助模型的候选列表，防止未接管任务回退探测官方账号/API Key 候选；
+# 同时停用官方四条任务偏好行，改由 `@heluo/forge-core-iam` 注册固定任务偏好。
+- id: auxiliary-model
+  name: '@deepseek-ai/dsh-auxiliary-model'
+  config:
+    candidates: []
+
+- id: auxiliary-model-session-title
+  name: '@deepseek-ai/dsh-auxiliary-model/slot'
+  disabled: true
+
+- id: auxiliary-model-timeline-report
+  name: '@deepseek-ai/dsh-auxiliary-model/slot'
+  disabled: true
+
+- id: auxiliary-model-translation
+  name: '@deepseek-ai/dsh-auxiliary-model/slot'
+  disabled: true
+
+- id: auxiliary-model-auto-review
+  name: '@deepseek-ai/dsh-auxiliary-model/slot'
   disabled: true
 
 # 官方本地凭据提供方（0600 明文 YAML）默认停用：企业凭据由下方凭据包管理。
@@ -55,12 +81,14 @@
 # 官方 Computer Use 只支持 macOS 14 及以上版本与 Windows 11 x64，且上游只在 darwin/win32 打开开关；
 # Forge 不另造 provider。这里补上系统版本与架构准入，避免 macOS 13、Windows 10 或 Windows ARM64
 # 出现能开启却无法工作的「自动电脑操作」入口：macOS 14 起 Darwin 主版本为 23，Windows 11 起
-# NT build 为 22000；Linux 与 WSL 保持停用。disabled 由 Loader 在挂载时求值，带 name 守卫，
-# 不改写 ui-cua 的用户配置，也不依赖桌面壳是否存在。
+# NT build 为 22000；Linux 与 WSL 保持停用。
+# 同时注入 forgeEnterpriseBase 确保默认钩子（ui-cua.enabled: false 与原生 provider blockSystemInput: true）
+# 已先于 ui-cua 及其下游 cua-macos/cua-windows 安装；此处不写 config，以免整段覆盖用户显式设置（D1 / U6）。
 # 规则、验收状态与其他平台的降级边界见 docs/design/services/desktop-shell.md §3.1。
 - id: ui-cua
   name: '@deepseek-ai/dsh-cua'
   disabled: !!js "(() => { const [major, , build] = process.getBuiltinModule('node:os').release().split('.').map(Number); return process.platform === 'darwin' ? major < 23 : process.platform === 'win32' ? process.arch !== 'x64' || build < 22000 : true; })()"
+  inject: ['forgeEnterpriseBase']
 
 # 官方 app-cast 通过 Desktop Host 的 GPU 共享纹理链路显示 CUA 应用窗口实时预览。Forge 壳启动的
 # 是普通嵌入式 dsh web，没有 dsh-desktop-host、共享纹理接收链路与纹理 preload，预览必然失败。
@@ -102,10 +130,10 @@
   config:
     fallbackRegistries: []
 
-# 压缩预算由下方 heluo-compaction-defaults 的全局 internal/config 钩子补默认值，因此它必须
-# 先于引擎挂载。宿主升级后已无旧版的 loader await 屏障（继续注入会让该行永久 pending），
-# 改为对底座服务的有序依赖：预算行在底座之前挂载并装好钩子，底座随后 ctx.provide 该服务，
-# 引擎等到服务可用才初始化，读到的就是合并后的预算。
+# 压缩摘要上限与 CUA 默认值由下方 heluo-compaction-defaults 的全局 internal/config 钩子补默认值，
+# 因此它必须先于引擎挂载。宿主已无旧版的 loader await 屏障（继续注入会让该行永久 pending），
+# 改为对底座服务的有序依赖：默认钩子行在底座之前挂载并装好钩子，底座随后 ctx.provide 该服务，
+# 引擎等到服务可用才初始化，读到的就是合并后的默认策略。
 # compaction-basic 的包名同时限定 src/compaction-defaults.mjs 的匹配范围。
 - id: compaction-basic
   name: '@deepseek-ai/dsh-compaction-basic'
@@ -141,7 +169,6 @@
     - id: heluo-compaction-defaults
       name: '@heluo/forge-enterprise-bundle/compaction-defaults'
       config:
-        headroomTokens: 32000
         maxTokens: 12000
     - id: heluo-enterprise-base
       name: '@heluo/forge-enterprise-bundle'

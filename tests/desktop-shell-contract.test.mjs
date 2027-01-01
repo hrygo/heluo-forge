@@ -318,6 +318,7 @@ test('every installer capability has a matching argument or desktop entry point'
     maintenance: [...base, '--maintenance'],
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
     'reinstall-without-rollback': [...base, '--maintenance', '--reinstall-without-rollback'],
+    'restore-dsh-state': ['--restore-dsh-state', '/snapshot', '--profile', DESKTOP_PROFILE, '--maintenance'],
   };
   // Desktop entry points also cover deferred IAM, CLI registration, deferred toolchain, runtime patch, timings, optional Xiaoyuan, extensions, network zone, setup progress, and toolchain executor.
   assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec', 'startup-cli']);
@@ -330,6 +331,7 @@ test('every installer capability has a matching argument or desktop entry point'
     const parsed = installerArgs(argv);
     assert.ok(parsed !== undefined, `${capability} parses`);
   }
+  assert.equal(installerArgs(forms['restore-dsh-state']).restoreDshState, '/snapshot');
   assert.equal(installerArgs(forms['preserve-engineering-state']).preserveEngineeringState, true);
   assert.equal(installerArgs(forms.engineering).preserveEngineeringState, false);
   // The valued capability is validated like every other valued argument.

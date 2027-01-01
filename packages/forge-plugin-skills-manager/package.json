@@ -6,7 +6,7 @@
   "description": "Manage local Agent Skills, discover enterprise and Git skill repositories, and search skills in chat",
   "icon": "./assets/icon.svg",
   "engines": {
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "main": "./lib/index.js",
   "exports": {
@@ -34,8 +34,8 @@
     "verify": "node scripts/check-generated.mjs && npm run typecheck && node --test"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-skill": "0.3.0-rc.2",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-skill": "0.4.0-rc.2",
     "@types/node": "22.20.4",
     "@types/react": "19.3.1",
     "@types/yauzl": "3.4.0",

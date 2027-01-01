@@ -6,7 +6,7 @@
   "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, issue-delivery skill, and intranet browser-automation skill; uses the enterprise foundation",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "scripts": {
     "test": "node --test"

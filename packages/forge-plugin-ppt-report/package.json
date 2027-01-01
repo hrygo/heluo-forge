@@ -7,7 +7,7 @@
   "description": "Bundled ppt-report skill provider for Heluo Forge",
   "license": "UNLICENSED",
   "engines": {
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "scripts": {
     "test": "node --test"

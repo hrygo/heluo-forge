@@ -548,3 +548,35 @@ test('stale seq __heluoAbortGame and __heluoSetWorkspaceReady calls do not kill 
   assert.equal(page.elements.get('game-invite').hidden, true);
 });
 
+test('UPGRADE_STATE_FAILED first-run retry-setup still explains that state data has not been migrated', () => {
+  const page = renderStatus({
+    state: 'failed',
+    code: 'UPGRADE_STATE_FAILED',
+    action: 'retry-setup',
+    reason: '升级前状态备份空间不足（数据尚未迁移）',
+    remedy: '升级前未能备份本地工作区与定时任务状态，原有数据尚未迁移。请清理磁盘可用空间后点「重试」。',
+  });
+  assert.equal(page.elements.get('retry-btn').hidden, false);
+  assert.match(page.elements.get('title').textContent, /数据尚未迁移/u);
+  assert.match(page.elements.get('detail').textContent, /数据尚未迁移/u);
+  page.elements.get('retry-btn').click();
+  assert.deepEqual(page.signals, ['#heluo-retry']);
+});
+
+test('UPGRADE_STATE_FAILED retryable status page explicitly informs the user that state data has not been migrated', () => {
+  const page = renderStatus({
+    state: 'failed',
+    code: 'UPGRADE_STATE_FAILED',
+    action: 'retry-workspace',
+    reason: '升级前状态备份空间不足（数据尚未迁移）',
+    remedy: '升级前未能备份本地工作区与定时任务状态，原有数据尚未迁移。请清理磁盘可用空间后点「重试」。',
+  });
+  assert.equal(page.elements.get('retry-btn').hidden, false);
+  assert.equal(page.elements.get('retry-btn').textContent, '重试');
+  assert.equal(page.elements.get('reset-btn').hidden, true);
+  assert.match(page.elements.get('title').textContent, /数据尚未迁移/u);
+  assert.match(page.elements.get('detail').textContent, /数据尚未迁移/u);
+  page.elements.get('retry-btn').click();
+  assert.deepEqual(page.signals, ['#heluo-retry']);
+});
+

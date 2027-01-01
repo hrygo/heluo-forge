@@ -22,7 +22,9 @@
 | `src/network.mjs` | 读取 profile 内的安装期网络区域记录 `.heluo-network-zone.json`，由底座放进 `forgeEnterpriseBase` 的 `network` 字段公布，`entry` 为当前区域已校验的入口 |
 | `src/namespaces.mjs` | 读取 profile 内的统一配置文件 `.heluo-enterprise-config.json`（读取入口来自 IAM 导出的子路径），把 `config` 段的每个命名空间放进 `forgeEnterpriseBase` 的同名字段公布，深冻结；`install` 段不公布 |
 | `src/reflow.mjs` | 官方 7 行回灌检测器 `detectOfficialRowReflow()`，在宿主升级后核验 `dsh --dump-config` |
-| `src/compaction-defaults.mjs` | 为基础压缩器设置 `32,000` token 余量与 `12,000` token 摘要上限（显式配置与按模型覆写优先） |
+| `src/compaction-defaults.mjs` | 为 DSH 0.4 `@deepseek-ai/dsh-compaction-basic` 注入默认 `maxTokens: 12000`（保留 `32,768` 余量等 0.4 默认值，不为顶层注入 `minSummaryTokens`，并为未显式设置下限的 `modelPolicies` 按有效余量推导 `minSummaryTokens`），同时挂载 `cua-defaults.mjs` |
+| `src/cua-defaults.mjs` | 为 `@deepseek-ai/dsh-cua` 默认补 `enabled: false`，并为 `@deepseek-ai/dsh-cua-macos` / `@deepseek-ai/dsh-cua-windows` 默认补 `blockSystemInput: true`（不覆盖显式配置） |
+| `src/connection-admission.mjs` | 透传 `@heluo/forge-core-policy` 的同源管理准入辅助函数（同时声明 `connection` 与 `connection:authentication`） |
 | `src/managed-plugins.mjs` / `src/managed-pnpm.mjs` / `src/managed-pnpmfile.mjs` | 受管安装保护：按核验回执限制普通原生管理入口停用/卸载/替换受管底座或重开官方旁路 |
 
 ## 核心组成与补丁边界
@@ -33,10 +35,11 @@
 2. **停用四条上游 UI 兼容行（带 `name` 守卫，不参与回灌判定）**：
    - `ui-brand-official`（`@deepseek-ai/dsh-client-ui-brand-official`）：停用官方品牌占位，由 `@heluo/forge-core-brand` 经正式插槽呈现「小原 Work」。
    - `ui-account-notifications`（`@deepseek-ai/dsh-client-ui-account-notifications`）：强依赖已被禁用的官方账户行，停用以避免内置插件页长期卡在 `waiting for activation`。
-   - `ui-cua`（`@deepseek-ai/dsh-cua`）：按官方支持边界（macOS 14+、Windows 11 x64）条件停用；macOS 13 及以下、Windows 10、Windows ARM64、银河麒麟等 Linux 终端和 WSL 不显示入口、不加载 CUA 工具。
+   - `ui-cua`（`@deepseek-ai/dsh-cua`）：按官方支持边界（macOS 14+、Windows 11 x64）条件停用，并声明 `inject: ['forgeEnterpriseBase']`（不写行级 `config`）等待 CUA 默认钩子（默认关闭且原生 provider 阻止系统键鼠输入）生效。
    - `app-cast`（`@deepseek-ai/dsh-app-cast`）：Forge 桌面工作台没有官方 Desktop 的 GPU 共享纹理链路，停用该行使 Computer use 权限页不再出现「显示实时预览」开关；不改 `ui-cua` 配置，也不停用共享的 `frame-forwarding` 与 `cua-animations` 行。
+   - **辅助模型接管（带 `name` 守卫）**：不向用户开放辅助模型配置；清空 `auxiliary-model`（`@deepseek-ai/dsh-auxiliary-model`）的 `candidates: []` 以阻止探测官方候选，并停用 `auxiliary-model-session-title`、`auxiliary-model-timeline-report`、`auxiliary-model-translation`、`auxiliary-model-auto-review` 四条官方偏好行（`ui-settings-models` 保持停用），由 `@heluo/forge-core-iam` 统一接管任务偏好（当前默认跟随用户选择的默认模型，后续支持企业通过 `plugin.iam.auxiliaryModel` 统一指定）。
 3. **内置运行时覆写（带 `name` 守卫）**：覆写 `workspace-dependencies` 与 `skill-office`，仅在桌面壳设置 `DSH_PRIMARY_RUNTIME` 时生效（Windows 原地使用，macOS/Linux 复制至 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`）；未设该变量时不影响终端 CLI 与用户自有 Python。
-4. **压缩器启动顺序**：`compaction-basic` 依赖底座服务 `forgeEnterpriseBase` 启动，保证 `heluo-compaction-defaults` 的 `internal/config` 钩子先装好；预设注册器不声明启动屏障（DSH 0.3.0 已无 `loader` `await` 屏障，继续注入会永久 pending）。
+4. **压缩与 CUA 默认钩子启动顺序**：`compaction-basic` 与 `ui-cua` 依赖底座服务 `forgeEnterpriseBase` 启动，保证 `heluo-compaction-defaults` 的 `internal/config` 钩子先装好；预设注册器不声明启动屏障。
 5. **插入 4 个底座核心成员**：`heluo-credentials-keychain`（`@heluo/forge-core-credentials-keychain`）、`heluo-policy`（`@heluo/forge-core-policy`，预置 6 条受控写目录与内存审计）、`heluo-iam`（`@heluo/forge-core-iam`，提供「企业账号」`-10` 与「企业模型」`10` 设置入口）、`heluo-brand`（`@heluo/forge-core-brand`，补丁行无 `config`，公版中性默认「小原 Work」）。
 6. **插入 3 个底座自持服务**：`heluo-compaction-defaults`、`heluo-enterprise-base` 与 `heluo-enterprise-management`。
 

@@ -7,7 +7,7 @@
   "description": "System file manager context-menu entry for XiaoYuan Work: open a new conversation for a right-clicked file or folder",
   "license": "Apache-2.0",
   "engines": {
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "scripts": {
     "test": "node --test"

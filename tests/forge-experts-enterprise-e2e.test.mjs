@@ -116,7 +116,7 @@ function createSyntheticCordisHost({ storage, iam }) {
     },
     inject(names, callback) {
       if (!names.includes('connection')) return () => {};
-      return callback({ connection: services.get('connection'), 'connection.authentication': {} }) ?? (() => {});
+      return callback({ connection: services.get('connection'), 'connection:authentication': {} }) ?? (() => {});
     },
     logger: { warn() {} },
   };

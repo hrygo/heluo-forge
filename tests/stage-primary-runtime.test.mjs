@@ -354,7 +354,7 @@ test('measure：文件与链接计入个数，链接不计字节，目录不计�
   assert.deepEqual(measure(root), { fileCount: 3, bytes: 8 });
 });
 
-test('仓库台账：内嵌副本与上游逐字节一致，Node 与 .node-version 相同，五个目标与 wheel 齐全（变异证明）', () => {
+test('仓库台账：内嵌副本与上游逐字节一致，Node 与 .node-version 相同，六个目标与 wheel 齐全（变异证明）', () => {
   const ledger = JSON.parse(readFileSync(LEDGER_PATH, 'utf8'));
   const lock = readPinnedLock(ledger);
   assert.equal(ledger.schema, LEDGER_SCHEMA);

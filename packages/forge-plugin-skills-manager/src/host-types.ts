@@ -22,9 +22,20 @@ interface Session {
         agentPreset?: string;
     };
 }
-/** 宿主登记的工作区；只读 list，字段名在各版本里可能是 path 或 cwd。 */
+export interface WorkspaceEnvironmentResource {
+    readonly kind: string;
+    readonly path?: unknown;
+}
+export interface WorkspaceEnvironment {
+    readonly id?: unknown;
+    readonly resources?: readonly WorkspaceEnvironmentResource[];
+}
+/** 宿主登记的工作区及其默认环境（DSH 0.4）：经 defaultEnvironmentId 读取环境内全部 { kind: 'dir' } 目录资源。 */
 interface WorkspaceRegistry {
-    list?: () => Iterable<{ id?: unknown; path?: unknown; cwd?: unknown; title?: unknown }>;
+    list?: () => Iterable<{ id?: unknown; defaultEnvironmentId?: unknown; title?: unknown }>;
+    environments?: {
+        get?: (id: string) => WorkspaceEnvironment | undefined;
+    };
 }
 interface Sessions {
     list: () => Session[];

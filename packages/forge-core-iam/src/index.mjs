@@ -1,3 +1,4 @@
+import { bindAuxiliaryModelPreferences } from './auxiliary-model.mjs';
 import { createManagedModelRuntime } from './managed-models.mjs';
 import { createModelFailureLogger } from './model-failure-log.mjs';
 import { createSessionRenewalLogger, renewalErrorFields } from './session-renewal-log.mjs';
@@ -271,6 +272,8 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
     connectionAdmission = undefined;
     modelServices = undefined;
     agentDefaultModelService = undefined;
+    if (typeof offAuxiliaryModel === 'function') offAuxiliaryModel();
+    else offAuxiliaryModel?.dispose?.();
     if (typeof offAgentDefaultModel === 'function') offAgentDefaultModel();
     else offAgentDefaultModel?.dispose?.();
     if (typeof offManagedModels === 'function') await offManagedModels();
@@ -302,6 +305,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
   let offModelServices;
   let offManagedModels;
   let offAgentDefaultModel;
+  let offAuxiliaryModel;
   let agentDefaultModelService;
   let credentialsOwner;
   let atomicStoreOwner;
@@ -331,6 +335,38 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
     disposeProvide = ctx.provide('iam', service);
     disposeBrokerProvide = ctx.provide('forgeIamCredentialBroker', service.extCredentialBroker);
     if (typeof ctx.inject === 'function') {
+      const resolveUserSelectedDefaultModel = () => {
+        const provider = typeof result.value.defaultProvider === 'string' ? result.value.defaultProvider.trim() : '';
+        if (!provider) return undefined;
+        const view = managedRuntime?.getView?.();
+        const hasViewModels = Array.isArray(view?.models);
+        const isCallable = (id) => {
+          if (!id) return false;
+          if (hasViewModels) return view.models.some((item) => item?.id === id && item.enabled === true);
+          if (Array.isArray(view?.enabled)) return view.enabled.includes(id);
+          // Before `llm` mounts `managedRuntime`, do not trust unverified host selections.
+          return false;
+        };
+        try {
+          const adm = agentDefaultModelService ?? getContextService('agentDefaultModel');
+          const current = adm?.currentSelection?.();
+          const selectedModel = typeof current?.model === 'string' ? current.model.trim() : '';
+          if (current?.provider === provider && isCallable(selectedModel)) {
+            return { provider, model: selectedModel };
+          }
+        } catch {
+          // Fall back to IAM's persisted defaultModelId when host service is unavailable.
+        }
+        const iamDefault = typeof view?.defaultModelId === 'string' ? view.defaultModelId.trim() : '';
+        if (isCallable(iamDefault)) {
+          return { provider, model: iamDefault };
+        }
+        return undefined;
+      };
+      offAuxiliaryModel = bindAuxiliaryModelPreferences(ctx, {
+        ...result.value,
+        resolveDefaultModel: resolveUserSelectedDefaultModel,
+      });
       try {
         offAgentDefaultModel = ctx.inject(['agentDefaultModel'], (agentHost) => {
           if (tornDown) return;
@@ -485,7 +521,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
         });
       }
       // 当前基线起唯一准入接缝是 connection.admit；同一注入作用域必须声明
-      // connection.authentication，否则严格代理在 admit 内部读取子服务时抛错。
+      // connection:authentication，否则严格代理在 admit 内部读取子服务时抛错。
       connectionAdmission = bindConnectionAdmission(ctx);
       // Images are model input, not a tool: the enterprise route needs the
       // durable attachment service to project every stored image into a request.

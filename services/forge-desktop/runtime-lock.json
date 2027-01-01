@@ -1,9 +1,9 @@
 {
   "schema": "heluo-desktop-runtime-lock/1",
   "dsh": {
-    "version": "0.3.0-rc.2",
-    "sha256": "ea7632ce50de572d55abd24ca347287a04d11c8b3025140a3e65281ed2bcf439",
-    "bytes": 5854603
+    "version": "0.4.0-rc.2",
+    "sha256": "133eac8e5a8d5b85da6c9d8f1c1197d0d6390f3837a6c80b3d9fc2ed28e66c07",
+    "bytes": 6000535
   },
   "pnpm": {
     "version": "11.28.5",

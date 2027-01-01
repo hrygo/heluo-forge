@@ -1,4 +1,4 @@
-import { MAX_USER_CONTEXT_WINDOW, validateManagedModels } from './model-options.mjs';
+import { isModelId, MAX_USER_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, validateManagedModels } from './model-options.mjs';
 import { parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
 import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 
@@ -77,6 +77,7 @@ export const CONFIG_FIELDS = [
   'profileFields',
   'defaultProvider',
   'defaultModel',
+  'auxiliaryModel',
   'managedModels',
   'tokenExchangeTargets',
   'refreshSkewSeconds',
@@ -104,6 +105,7 @@ const STRING_FIELDS = [
   'gatewayClaimUrl',
   'defaultProvider',
   'defaultModel',
+  'auxiliaryModel',
 ];
 
 // The deployed gateway's identity header names. Exported so the transport and
@@ -150,6 +152,7 @@ const DEFAULTS = {
   profileFields: null,
   defaultProvider: 'enterprise',
   defaultModel: '',
+  auxiliaryModel: '',
   managedModels: null,
   tokenExchangeTargets: null,
   // On-demand refresh lead and fallback for short background renewal windows.
@@ -289,6 +292,15 @@ export function validateConfig(input) {
       continue;
     }
     value[key] = raw;
+  }
+
+  if (typeof source.auxiliaryModel === 'string' && source.auxiliaryModel !== '') {
+    const trimmedAuxiliary = source.auxiliaryModel.trim();
+    if (!isModelId(trimmedAuxiliary)) {
+      issues.push(issue('auxiliaryModel', 'auxiliaryModel must be empty or a valid model ID'));
+    } else {
+      value.auxiliaryModel = trimmedAuxiliary;
+    }
   }
 
   const scopes = source.scopes;
@@ -473,8 +485,8 @@ export function validateConfig(input) {
   }
 
   if (source.maxContextWindow !== undefined && source.maxContextWindow !== null) {
-    if (!Number.isSafeInteger(source.maxContextWindow) || source.maxContextWindow <= 0) {
-      issues.push(issue('maxContextWindow', 'maxContextWindow must be a positive safe integer'));
+    if (!Number.isSafeInteger(source.maxContextWindow) || source.maxContextWindow < MIN_CONTEXT_WINDOW) {
+      issues.push(issue('maxContextWindow', `maxContextWindow must be a safe integer >= ${MIN_CONTEXT_WINDOW}`));
     } else {
       value.maxContextWindow = source.maxContextWindow;
     }

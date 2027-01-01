@@ -700,6 +700,27 @@ test('the installer is handed the package, the profile and the embedded runtime,
   }
 });
 
+test('installer UPGRADE_STATE_FAILED verdict stays a migration-blocking failure with a bounded reason', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const run = (error) => initializeProfile({
+    assets,
+    installer: capableInstaller(async () => ({ code: 1, lines: [], warnings: [], result: { ok: false, error } })),
+    env: {}, exec: () => {}, profile: 'web', dsh: '/apps/electron',
+  }).catch((caught) => caught);
+  const stopped = await run({
+    code: 'UPGRADE_STATE_FAILED',
+    message: '升级前未能完成本地状态备份，原有数据尚未迁移',
+    reason: 'upgrade_state_snapshot_no_space',
+    next: 'free space',
+  });
+  assert.ok(stopped instanceof ShellError);
+  assert.equal(stopped.code, 'UPGRADE_STATE_FAILED');
+  assert.match(stopped.message, /数据尚未迁移/u);
+  assert.deepEqual(stopped.details, { reason: 'upgrade_state_snapshot_no_space' });
+  const sanitized = await run({ code: 'UPGRADE_STATE_FAILED', message: 'x', reason: 'EACCES: /private/path' });
+  assert.deepEqual(sanitized.details, { reason: 'upgrade_state_failed' });
+});
+
 test('the installer is asked only for what it says it understands, whichever form it declares that in', async (t) => {
   const assets = inspectEmployeePackage(employeePackage(t));
   const exec = () => {};

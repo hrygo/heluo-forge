@@ -436,7 +436,7 @@ export function apply(ctx, rawConfig = {}) {
     iamWatchDisposer = startIamWatch(iamRef);
   }
 
-  // connection.admit is the single admission seam. Declaring connection.authentication
+  // connection.admit is the single admission seam. Declaring connection:authentication
   // beside connection is part of the contract: the strict Cordis proxy rejects the
   // nested service read inside admit otherwise.
   const connectionAdmission = bindConnectionAdmission(ctx);

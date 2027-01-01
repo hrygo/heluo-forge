@@ -42,11 +42,27 @@ const closedCard = (card) => ({
   ...card, data: { state: 'closed', interactionId: card.data.interactionId },
 });
 
-async function until(predicate, betweenChecks = setImmediate) {
-  for (let count = 0; count < 100; count += 1) {
-    if (await predicate()) return;
-    await betweenChecks();
+async function until(predicate, betweenChecks) {
+  if (betweenChecks) {
+    for (let count = 0; count < 100; count += 1) {
+      if (await predicate()) return;
+      await betweenChecks();
+    }
+    assert.fail('Host did not reach the expected state');
   }
+  // Keep fast setImmediate polling for in-memory transitions, then fall back
+  // to timer polling so real async I/O (e.g. fs.promises.stat in workspace checks)
+  // does not exhaust the poll budget under contended CI load.
+  for (let count = 0; count < 20; count += 1) {
+    if (await predicate()) return;
+    await setImmediate();
+  }
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await setTimeout(10);
+  }
+  if (await predicate()) return;
   assert.fail('Host did not reach the expected state');
 }
 
@@ -133,8 +149,15 @@ async function fixture(t, options = {}) {
   const { value: config, issues } = validateConfig(rawConfig);
   assert.equal(issues, undefined);
   const events = new EventEmitter();
-  const a = { id: 'workspace-a', title: 'A', path: directory, sessionIds: [], status: async () => 'ok' };
-  const b = { id: 'workspace-b', title: 'B', path: directory, sessionIds: [], status: async () => 'ok' };
+  const dirB = join(directory, 'workspace-b-dir');
+  if (options.multi) await mkdir(dirB, { recursive: true });
+  const unavailableDir = join(directory, '__missing_workspace_dir__');
+  const environments = new Map([
+    ['env-a', { id: 'env-a', resources: [{ kind: 'dir', path: directory }], realDir: directory }],
+    ['env-b', { id: 'env-b', resources: [{ kind: 'dir', path: dirB }], realDir: dirB }],
+  ]);
+  const a = { id: 'workspace-a', defaultEnvironmentId: 'env-a', title: 'A', sessionIds: [] };
+  const b = { id: 'workspace-b', defaultEnvironmentId: 'env-b', title: 'B', sessionIds: [] };
   const workspaces = options.multi ? [a, b] : [a];
   const sessions = new Map();
   const agents = new Map();
@@ -333,7 +356,23 @@ async function fixture(t, options = {}) {
     },
     workspaceRegistry: {
       get: (id) => workspaces.find((workspace) => workspace.id === id),
-      list: () => workspaces, archivedSessionIds: [],
+      list: () => workspaces,
+      archivedSessionIds: [],
+      environments: {
+        get: (envId) => environments.get(envId),
+        require: (envId) => {
+          const found = environments.get(envId);
+          if (!found) throw new Error('Unknown environment: ' + envId);
+          return found;
+        },
+        mainDirectory: (envId) => {
+          const found = environments.get(envId);
+          if (!found || !Array.isArray(found.resources) || found.resources.length === 0) {
+            throw new Error('Unknown environment: ' + envId);
+          }
+          return found.resources[0].path;
+        },
+      },
     },
     sessions: { flush: async () => {}, get: (id) => sessions.get(id) },
     sessionController: {
@@ -466,7 +505,16 @@ async function fixture(t, options = {}) {
     setSend: (value) => { acceptSend = value; },
     setHeartbeatSend: (value) => { acceptHeartbeat = value; },
     setWorkspaceAvailable(id, available) {
-      workspaces.find((workspace) => workspace.id === id).status = async () => (available ? 'ok' : 'missing');
+      const ws = workspaces.find((workspace) => workspace.id === id);
+      const env = ws ? environments.get(ws.defaultEnvironmentId) : undefined;
+      if (env) {
+        env.resources = [{ kind: 'dir', path: available ? env.realDir : unavailableDir }, ...env.resources.slice(1)];
+      }
+    },
+    setWorkspaceResources(id, resources) {
+      const ws = workspaces.find((workspace) => workspace.id === id);
+      const env = ws ? environments.get(ws.defaultEnvironmentId) : undefined;
+      if (env) env.resources = resources;
     },
   };
 }
@@ -2848,4 +2896,71 @@ test('SQLite v1 升级保留已加密的回包、会话映射与已知提问序�
   migrated.retry(request.requestId);
   assert.deepEqual(migrated.nextResult().bytes, frame.bytes);
   migrated.close();
+});
+
+test('DSH 0.4 工作区环境主目录解析：支持多目录主目录切换，缺失环境或非目录路径返回不可用', async (t) => {
+  const { createNativeRuntime } = await import('../src/dsh-runtime.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'xiaoyuan-env-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const mainDir = join(root, 'main');
+  const secondaryDir = join(root, 'secondary');
+  const fileNotDir = join(root, 'not-a-dir.txt');
+  await mkdir(mainDir, { recursive: true });
+  await mkdir(secondaryDir, { recursive: true });
+  await writeFile(fileNotDir, 'plain file');
+
+  const envs = new Map([
+    ['env-1', { id: 'env-1', resources: [{ kind: 'dir', path: mainDir }, { kind: 'dir', path: secondaryDir }] }],
+    ['env-file', { id: 'env-file', resources: [{ kind: 'dir', path: fileNotDir }] }],
+  ]);
+  const wsList = [
+    { id: 'ws-1', defaultEnvironmentId: 'env-1', title: '多目录项目', sessionIds: ['s-1'] },
+    { id: 'ws-file', defaultEnvironmentId: 'env-file', title: '非目录异常项', sessionIds: [] },
+    { id: 'ws-orphan', defaultEnvironmentId: 'env-missing', title: '缺失环境项', sessionIds: [] },
+  ];
+  const createdRequests = [];
+  const runtime = createNativeRuntime({
+    workspaceRegistry: {
+      get: (id) => wsList.find((w) => w.id === id),
+      list: () => wsList,
+      archivedSessionIds: [],
+      environments: {
+        get: (id) => envs.get(id),
+        mainDirectory: (id) => {
+          const found = envs.get(id);
+          if (!found) throw new Error('missing env');
+          return found.resources[0].path;
+        },
+      },
+    },
+    sessionController: {
+      async create(req) {
+        createdRequests.push(req);
+        return { sessionId: req.sessionId ?? 'created-1' };
+      },
+    },
+    sessions: {},
+    on: () => () => {},
+  }, () => {});
+
+  assert.deepEqual(runtime.workspaces(), [
+    { id: 'ws-1', title: '多目录项目' },
+    { id: 'ws-file', title: '非目录异常项' },
+    { id: 'ws-orphan', title: '缺失环境项' },
+  ]);
+  assert.equal(runtime.workspacePath('ws-1'), mainDir);
+  assert.equal(await runtime.isAvailable('ws-1'), true);
+  assert.equal(await runtime.createSession('ws-1', 'expected-s1'), 'expected-s1');
+  assert.deepEqual(createdRequests, [{ workspaceId: 'ws-1', sessionId: 'expected-s1' }]);
+
+  // 切换主目录后 workspacePath 立即跟随 environments.mainDirectory
+  envs.set('env-1', { id: 'env-1', resources: [{ kind: 'dir', path: secondaryDir }, { kind: 'dir', path: mainDir }] });
+  assert.equal(runtime.workspacePath('ws-1'), secondaryDir);
+  assert.equal(await runtime.isAvailable('ws-1'), true);
+
+  // 非目录普通文件、缺失环境与未知 workspace 均判定不可用并抛出 WORKSPACE_UNAVAILABLE
+  for (const badId of ['ws-file', 'ws-orphan', 'ws-unknown']) {
+    assert.equal(await runtime.isAvailable(badId), false, badId);
+    await assert.rejects(() => runtime.createSession(badId), { code: 'WORKSPACE_UNAVAILABLE' });
+  }
 });

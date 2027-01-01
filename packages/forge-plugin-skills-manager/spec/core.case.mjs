@@ -2904,7 +2904,7 @@ applyHost({
     emitted.push(Array.from(arguments));
   },
   get(name) {
-    if (name === "workspaceRegistry") return { list: () => [{ path: routeProjectNested }] };
+    if (name === "workspaceRegistry") return { list: () => [{ id: "ws-core", defaultEnvironmentId: "env-core" }], environments: { get: (id) => id === "env-core" ? { id, resources: [{ kind: "dir", path: routeProjectNested }] } : undefined } };
     if (name === "sessions") {
       return {
         list() {

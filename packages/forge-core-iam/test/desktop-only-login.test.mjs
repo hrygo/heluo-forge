@@ -59,7 +59,7 @@ function hostHarness(config, { credentials } = {}) {
     credentials: store,
     'iam-atomic-store': trust,
     connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
-    'connection.authentication': {},
+    'connection:authentication': {},
     webServer: {
       getOrigin: () => CALLBACK_ORIGIN,
       register(route) { registered.push(route); return () => {}; },

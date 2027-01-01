@@ -106,7 +106,7 @@ flowchart LR
 ```
 
 - 分网时两组四个地址均须填写，同时配置 `common.networkZones.dev` 与 `common.networkZones.office` 两个不同的 DOP 入口。网关 API 地址不带用户信息、查询或片段。控制台地址不带用户信息。两类地址沿用原有 HTTPS 策略。缺项或与共用地址混填时，`validate` 和构建按路径拒绝。
-- 仅使用原有共用地址时，无需调整配置。两种方式均共用 `defaultProvider`、`defaultModel` 和 `gatewayCredentialGuideUrl`。个人 Key 由员工保存，两个网络互通，不写入发布配置。
+- 仅使用原有共用地址时，无需调整配置。两种方式均共用 `defaultProvider`、`defaultModel`、`auxiliaryModel` 和 `gatewayCredentialGuideUrl`。辅助模型不向用户开放配置：当前默认留空 `plugin.iam.auxiliaryModel`，会话标题、时间线摘要与翻译自动跟随用户选择的默认模型（未就绪时回退当前会话主模型，自动审查固定走当前会话主模型）；后续企业可通过 `plugin.iam.auxiliaryModel` 统一指定当前网关目录提供且支持流式的辅助模型。个人 Key 由员工保存，两个网络互通，不写入发布配置。
 - 两组地址随同一员工包交付。IAM 在启动时根据[安装区域记录](network-zone.md#42-安装期确定区域)选择一组。安装区域变化时重新运行安装器并重载 profile。网关访问失败不会触发切网。
 
 **分网预置桌面更新源**。桌面更新源可以独立于 IAM 网关启用分网。保留 `common.networkZones.dev`、`common.networkZones.office` 两个判定入口，在 `common.desktop` 中去掉共用的 `feedUrl`，按下例配置两个地址。
@@ -287,6 +287,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `plugin.iam.<网络>.gatewayConsoleUrl` | `config.iam.<网络>.gatewayConsoleUrl` | 分网必填 | 同一网络的个人 Key 申请页面，可包含路径、查询和片段 |
 | `plugin.iam.defaultProvider` | `config.iam.defaultProvider` | 可选 | 默认模型路由的 Provider ID，配置网关时必填 |
 | `plugin.iam.defaultModel` | `config.iam.defaultModel` | 可选 | 默认模型 ID |
+| `plugin.iam.auxiliaryModel` | `config.iam.auxiliaryModel` | 可选 | 企业统一指定的辅助模型 ID（两网共用，用户无设置入口；当前默认留空以跟随用户选择的默认模型，后续企业统一设置后由网关目录提供流式能力接管会话标题、时间线摘要与翻译） |
 | `plugin.iam.modelStreamIdleTimeoutMs` | `config.iam.modelStreamIdleTimeoutMs` | 可选 | 企业受管流的空闲超时毫秒数，缺省 630000 |
 | `plugin.iam.modelStreamMaxRetries` | `config.iam.modelStreamMaxRetries` | 可选 | 流中断的重试上限，缺省 5 |
 | `plugin.iam.maxContextWindow` | `config.iam.maxContextWindow` | 可选 | 企业模型上下文窗口上限，两网共用 |

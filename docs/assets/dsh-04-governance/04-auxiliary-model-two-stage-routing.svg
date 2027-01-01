@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="336" viewBox="0 0 760 336" role="img" aria-labelledby="title desc">
+  <title id="title">辅助模型公网旁路封堵与两阶段企业路由架构</title>
+  <desc id="desc">顶部左侧展示 cordis.patch.yml 停用 4 条用户设置插槽并清空公网 candidates；顶部右侧展示 auto-review 安全审查始终锁定当前会话 primary 模型不降级。下部展示 session-title、timeline-report、translation 三类轻量后台任务的两阶段路由：阶段一（未配置 auxiliaryModel）按宿主已选默认模型、IAM 持久化 defaultModelId、冷启动 primary 三级优先级动态跟随用户默认模型；阶段二（配置 plugin.iam.auxiliaryModel）统一切流企业网关目录流式轻量模型，对主对话模型列表隐藏且仅对 4 类辅助 purpose 放行。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-title { font-size: 14.5px; font-weight: 500; fill: #182230; }
+    .t-sub { font-size: 12.5px; fill: #556070; }
+    .t-item { font-size: 13px; fill: #182230; }
+  </style>
+  <defs>
+    <marker id="aux-arr" viewBox="0 0 10 10" refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 3 1.2 L 7.5 5 L 3 8.8" fill="none" stroke="#2575FC" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="335" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <rect x="28" y="22" width="336" height="66" rx="12" fill="#FDE8E8" stroke="#D93832" stroke-width="1.1" />
+  <text class="t-title" x="196" y="45" text-anchor="middle" dominant-baseline="central">封堵终端用户配置与公网候选旁路</text>
+  <text class="t-sub" x="196" y="67" text-anchor="middle" dominant-baseline="central">停用 4 条 auxiliary-model-* 插槽 · candidates = []</text>
+
+  <rect x="396" y="22" width="336" height="66" rx="12" fill="#ECEAE5" stroke="#7A8390" stroke-width="1.1" />
+  <text class="t-title" x="564" y="45" text-anchor="middle" dominant-baseline="central">auto-review（Auto 模式工具安全审查）</text>
+  <text class="t-sub" x="564" y="67" text-anchor="middle" dominant-baseline="central">始终锁定当前会话 primary 模型，绝不降级审查能力</text>
+
+  <line x1="28" y1="106" x2="732" y2="106" fill="none" stroke="#9EA5B0" stroke-width="1.2" stroke-dasharray="2 6" stroke-linecap="round" />
+
+  <text class="t-title" x="28" y="129" dominant-baseline="central">三类轻量后台任务路由（session-title · timeline-report · translation）</text>
+  <text class="t-sub" x="732" y="129" text-anchor="end" dominant-baseline="central">标题与翻译保持宿主默认 lowest 思考开销</text>
+
+  <rect x="28" y="150" width="332" height="164" rx="14" fill="#F4F3EF" stroke="#959CA6" stroke-width="1.1" />
+  <text class="t-title" x="194" y="173" text-anchor="middle" dominant-baseline="central">阶段一：当前默认（auxiliaryModel 留空）</text>
+
+  <rect x="46" y="192" width="296" height="32" rx="8" fill="#D2E7FF" stroke="#2575FC" stroke-width="1" />
+  <text class="t-item" x="194" y="208" text-anchor="middle" dominant-baseline="central">1. 优先读宿主 agentDefaultModel 已启用选择</text>
+
+  <rect x="46" y="232" width="296" height="32" rx="8" fill="#E4EFFB" stroke="#7A8CA3" stroke-width="0.9" />
+  <text class="t-item" x="194" y="248" text-anchor="middle" dominant-baseline="central">2. 次选回退 IAM 持久化 view.defaultModelId</text>
+
+  <rect x="46" y="272" width="296" height="32" rx="8" fill="#FFFFFF" stroke="#9EA5B0" stroke-width="0.9" />
+  <text class="t-item" x="194" y="288" text-anchor="middle" dominant-baseline="central">3. 仅冷启动未就绪任何默认模型时兜底 primary</text>
+
+  <line x1="364" y1="232" x2="392" y2="232" fill="none" stroke="#2575FC" stroke-width="1.7" stroke-linecap="round" marker-end="url(#aux-arr)" />
+
+  <rect x="400" y="150" width="332" height="164" rx="14" fill="#EEF5FE" stroke="#2575FC" stroke-width="1.3" />
+  <text class="t-title" x="566" y="173" text-anchor="middle" dominant-baseline="central">阶段二：企业统一指定 auxiliaryModel</text>
+
+  <rect x="418" y="192" width="296" height="32" rx="8" fill="#D2E7FF" stroke="#2575FC" stroke-width="1" />
+  <text class="t-item" x="566" y="208" text-anchor="middle" dominant-baseline="central">统一切流企业网关目录内的流式轻量模型</text>
+
+  <rect x="418" y="232" width="296" height="32" rx="8" fill="#DCF3E4" stroke="#228A49" stroke-width="1" />
+  <text class="t-item" x="566" y="248" text-anchor="middle" dominant-baseline="central">主对话模型选择器隐藏 · 不抢占默认模型</text>
+
+  <rect x="418" y="272" width="296" height="32" rx="8" fill="#F5E3C8" stroke="#B8781A" stroke-width="1" />
+  <text class="t-item" x="566" y="288" text-anchor="middle" dominant-baseline="central">仅 4 类辅助 purpose 准入 · 异常失败闭合</text>
+</svg>

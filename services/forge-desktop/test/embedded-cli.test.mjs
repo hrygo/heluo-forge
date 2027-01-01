@@ -5,13 +5,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { EMBEDDED_ENTRY, packageManagerFor, runEmbeddedCli } from '../src/embedded-cli.mjs';
+import { EMBEDDED_ENTRY, packageManagerFor, resolveEmbeddedTargetDshVersion, runEmbeddedCli } from '../src/embedded-cli.mjs';
 import { ShellError } from '../src/errors.mjs';
 import { DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts } from '../src/layout.mjs';
 
@@ -194,3 +195,210 @@ test('importing the entry starts nothing; only the packaged app can run it as a 
   assert.deepEqual(primaryRuntimeNodeParts('win32'), ['primary-runtime', 'dependencies', 'node', 'bin', 'node.exe']);
   assert.deepEqual(DSH_ENTRY_PARTS, ['dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js']);
 });
+
+test('upgrade state gate runs before load() and runCli(), snapshots v2 state, and blocks loading on failure', async (t) => {
+  const prevExitCode = process.exitCode;
+  t.after(() => { process.exitCode = prevExitCode; });
+
+  const dshHome = mkdtempSync(join(tmpdir(), 'heluo-embedded-upgrade-'));
+  t.after(() => rmSync(dshHome, { recursive: true, force: true }));
+  mkdirSync(join(dshHome, 'storages'), { recursive: true });
+  writeFileSync(
+    join(dshHome, 'storages', 'workspace.json'),
+    JSON.stringify({ unit: { name: 'workspace', version: 2 }, records: { w: 1 } }),
+  );
+
+  const order = [];
+  const stderrLines = [];
+  await runEmbeddedCli({
+    dshEntry: '/apps/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
+    nodeEntry: '/apps/Resources/primary-runtime/dependencies/node/bin/node',
+    pnpmEntry: '/apps/Resources/primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+    dshHome,
+    targetDshVersion: '0.4.0-rc.2',
+    install: () => { order.push('install'); },
+    installOfficeEngine: () => { order.push('office'); },
+    checkUpgradeState: async (opts) => {
+      order.push(`gate:${opts.profile}:${opts.targetDshVersion}`);
+    },
+    writeStderr: (line) => stderrLines.push(line),
+    load: async () => {
+      order.push('load');
+      return {
+        runCli: async () => {
+          order.push('runCli');
+        },
+      };
+    },
+  });
+  assert.deepEqual(order, ['install', 'office', 'gate:heluo-desktop:0.4.0-rc.2', 'load', 'runCli']);
+  assert.deepEqual(stderrLines, []);
+
+  // Real default ensureUpgradeState creates verified snapshot before load() runs.
+  let snapshotExistedDuringLoad = false;
+  await runEmbeddedCli({
+    dshEntry: '/apps/Resources/dsh/lib/bin.js',
+    nodeEntry: 'node',
+    pnpmEntry: 'pnpm',
+    dshHome,
+    targetDshVersion: '0.4.0-rc.2',
+    load: async () => {
+      snapshotExistedDuringLoad = existsSync(join(dshHome, 'enterprise-archives', 'dsh-state', 'current.json'));
+      return { runCli() {} };
+    },
+  });
+  assert.equal(snapshotExistedDuringLoad, true);
+
+  // Gate failure writes UPGRADE_STATE_FAILED marker to stderr, sets exitCode=1, and never calls load().
+  let loadCalledOnFailure = false;
+  const failureStderr = [];
+  process.exitCode = 0;
+  await assert.rejects(
+    runEmbeddedCli({
+      dshEntry: '/apps/Resources/dsh/lib/bin.js',
+      nodeEntry: 'node',
+      pnpmEntry: 'pnpm',
+      dshHome,
+      targetDshVersion: '0.4.0-rc.2',
+      checkUpgradeState: async () => {
+        throw new ShellError('UPGRADE_STATE_SNAPSHOT_NO_SPACE', 'disk full before DSH load');
+      },
+      writeStderr: (line) => failureStderr.push(line),
+      load: async () => {
+        loadCalledOnFailure = true;
+        return { runCli() {} };
+      },
+    }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_SNAPSHOT_NO_SPACE',
+  );
+  assert.equal(loadCalledOnFailure, false, 'DSH entry must not be loaded when upgrade gate fails');
+  assert.equal(process.exitCode, 1);
+  assert.deepEqual(failureStderr, ['UPGRADE_STATE_FAILED UPGRADE_STATE_SNAPSHOT_NO_SPACE: disk full before DSH load\n']);
+
+  // Empty or whitespace-only error message still emits a non-empty UPGRADE_STATE_FAILED detail line.
+  const emptyMsgStderr = [];
+  process.exitCode = 0;
+  await assert.rejects(
+    runEmbeddedCli({
+      dshEntry: '/apps/Resources/dsh/lib/bin.js',
+      nodeEntry: 'node',
+      pnpmEntry: 'pnpm',
+      dshHome,
+      targetDshVersion: '0.4.0-rc.2',
+      checkUpgradeState: async () => {
+        throw new ShellError('UPGRADE_STATE_UNREADABLE', '   \n  ');
+      },
+      writeStderr: (line) => emptyMsgStderr.push(line),
+      load: async () => ({ runCli() {} }),
+    }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_UNREADABLE',
+  );
+  assert.deepEqual(emptyMsgStderr, [
+    'UPGRADE_STATE_FAILED UPGRADE_STATE_UNREADABLE: upgrade state snapshot failed; existing data has not been migrated\n',
+  ]);
+});
+
+test('gate errors with raw filesystem codes are normalized to UPGRADE_STATE_FAILED before stderr and throw', async (t) => {
+  const prevExitCode = process.exitCode;
+  t.after(() => { process.exitCode = prevExitCode; });
+  const cases = [
+    [Object.assign(new Error('EACCES: permission denied, open storages/workspace.json'), { code: 'EACCES' }), 'raw error'],
+    [new ShellError('EIO', 'disk failure while writing snapshot'), 'ShellError with non-gate code'],
+  ];
+  for (const [failure, label] of cases) {
+    let loadCalled = false;
+    const stderr = [];
+    process.exitCode = 0;
+    await assert.rejects(
+      runEmbeddedCli({
+        dshEntry: '/apps/Resources/dsh/lib/bin.js',
+        nodeEntry: 'node',
+        pnpmEntry: 'pnpm',
+        dshHome: '/isolated/dsh-home',
+        targetDshVersion: '0.4.0-rc.2',
+        checkUpgradeState: async () => { throw failure; },
+        writeStderr: (line) => stderr.push(line),
+        load: async () => {
+          loadCalled = true;
+          return { runCli() {} };
+        },
+      }),
+      (error) => {
+        assert.ok(error instanceof ShellError, label);
+        assert.equal(error.code, 'UPGRADE_STATE_FAILED', label);
+        assert.equal(error.message, failure.message.replace(/[\r\n]+/gu, ' ').trim(), label);
+        return true;
+      },
+    );
+    assert.equal(loadCalled, false, label);
+    assert.equal(process.exitCode, 1, label);
+    assert.deepEqual(stderr, [`UPGRADE_STATE_FAILED UPGRADE_STATE_FAILED: ${failure.message}\n`], label);
+  }
+});
+
+test('the default upgrade-state gate runs before an injected load whenever the embedded entry exists', async (t) => {
+  const prevExitCode = process.exitCode;
+  const prevDshHome = process.env.DSH_HOME;
+  const scratch = mkdtempSync(join(tmpdir(), 'heluo-embedded-gate-default-'));
+  t.after(() => {
+    process.exitCode = prevExitCode;
+    if (prevDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevDshHome;
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const dshDir = join(scratch, 'dsh');
+  mkdirSync(join(dshDir, 'lib'), { recursive: true });
+  const dshEntry = join(dshDir, 'lib', 'bin.js');
+  writeFileSync(dshEntry, '// synthetic embedded entry\n');
+  writeFileSync(join(dshDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.2' }));
+  const dshHome = join(scratch, 'dsh-home');
+  mkdirSync(join(dshHome, 'storages'), { recursive: true });
+  writeFileSync(
+    join(dshHome, 'storages', 'workspace.json'),
+    JSON.stringify({ unit: { name: 'workspace', version: 2 }, records: { w: 1 } }),
+  );
+  process.env.DSH_HOME = dshHome;
+  const order = [];
+  await runEmbeddedCli({
+    dshEntry,
+    nodeEntry: 'node',
+    pnpmEntry: 'pnpm',
+    installOfficeEngine: () => { order.push('office'); },
+    load: async () => {
+      order.push(`load:${existsSync(join(dshHome, 'enterprise-archives', 'dsh-state', 'current.json'))}`);
+      return { runCli() { order.push('runCli'); } };
+    },
+  });
+  assert.deepEqual(order, [`load:true`, 'runCli']);
+  assert.equal(process.exitCode, prevExitCode);
+});
+
+test('embedded target DSH version prefers the explicit value, then the adjacent package, then the runtime lock', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'heluo-embedded-version-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const lockVersion = JSON.parse(readFileSync(join(HERE, '..', 'runtime-lock.json'), 'utf8')).dsh.version;
+  const dshDir = join(scratch, 'dsh');
+  mkdirSync(join(dshDir, 'lib'), { recursive: true });
+  const dshEntry = join(dshDir, 'lib', 'bin.js');
+
+  // No adjacent package and no explicit input: runtime lock is the last resort.
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, undefined), lockVersion);
+  assert.equal(resolveEmbeddedTargetDshVersion('', '  '), lockVersion);
+
+  // Explicit target always wins over a readable adjacent package.
+  writeFileSync(join(dshDir, 'package.json'), JSON.stringify({ version: '0.4.0-rc.2' }));
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, ' 0.5.0-exp.1 '), '0.5.0-exp.1');
+
+  // Adjacent package version is used when no explicit target was given.
+  writeFileSync(join(dshDir, 'package.json'), JSON.stringify({ version: '0.4.0-rc.2' }));
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, undefined), '0.4.0-rc.2');
+
+  // Missing or invalid adjacent version falls back to the runtime lock.
+  writeFileSync(join(dshDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, undefined), lockVersion);
+  writeFileSync(join(dshDir, 'package.json'), JSON.stringify({ version: '   ' }));
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, undefined), lockVersion);
+  writeFileSync(join(dshDir, 'package.json'), '{ not json');
+  assert.equal(resolveEmbeddedTargetDshVersion(dshEntry, undefined), lockVersion);
+});
+

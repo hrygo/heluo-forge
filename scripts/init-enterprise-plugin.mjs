@@ -27,7 +27,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFile, readlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -92,7 +92,7 @@ export const DESKTOP_PROFILE = 'heluo-desktop';
  * `.dsh-version` 的确认基线一致（`scripts/dsh-version.mjs check` 会断言，升级基线须同步）。
  * 本脚本用它核验交付声明的锁定宿主，不负责安装宿主。
  */
-export const DEFAULT_HOST_VERSION = '0.3.0-rc.2';
+export const DEFAULT_HOST_VERSION = '0.4.0-rc.2';
 
 /** 私版交付 sidecar 的 schema；与 `scripts/lib/private-bundle.mjs` 同源。 */
 export const RELEASE_SCHEMA = 'heluo-private-release/1';
@@ -188,13 +188,14 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec', 'startup-cli']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'restore-dsh-state', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec', 'startup-cli']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
   '        [--engineering <目录>] [--network-zone <dev|office>] [--sha256 <hex>] [--dry-run] [--json]',
   '        或 --unregister-cli --profile heluo-desktop [--registration-node <node>] [--json]',
   '        或 --prepare-desktop-rollback --profile heluo-desktop --maintenance [--json]',
+  '        或 --restore-dsh-state <快照目录> --profile heluo-desktop --maintenance [--json]',
   '',
   '  --release <目录>   私版交付目录（须含 private-release.json 与同名 tgz）',
   '  --engineering <目录>',
@@ -217,6 +218,8 @@ export const USAGE = [
   '  --maintenance      管理员确认目标 DSH profile 已停止；替换受管底座或研发套件时必须提供',
   '  --prepare-desktop-rollback',
   '                     覆盖桌面应用前，按已有安装回执保留可核验的旧插件归档。',
+  '  --restore-dsh-state <快照目录>',
+  '                     重装上一 0.3.x 应用前，在已完全退出桌面应用与 DSH Host 的 --maintenance 离线维护态核验并恢复升级状态快照。',
   '  --preserve-engineering-state',
   '                     仅适用于同时指定 --engineering 的受管交付：保留已卸载状态；',
   '                     不写包时保留匹配的原生套件，不生成受管安装证据。',
@@ -240,6 +243,7 @@ export class InitError extends Error {
     if (extra !== undefined) {
       if (extra.reason !== undefined) this.reason = extra.reason;
       if (extra.networkZone !== undefined) this.networkZone = extra.networkZone;
+      if (extra.backup !== undefined) this.backup = extra.backup;
     }
   }
 }
@@ -329,6 +333,7 @@ export function parseArgs(argv) {
     dsh: undefined,
     unregisterCli: false,
     prepareDesktopRollback: false,
+    restoreDshState: undefined,
     registrationNode: undefined,
     networkZone: undefined,
     pnpmFromHost: false,
@@ -350,6 +355,7 @@ export function parseArgs(argv) {
     ['--pnpm-store', 'pnpmStore'],
     ['--registration-node', 'registrationNode'],
     ['--network-zone', 'networkZone'],
+    ['--restore-dsh-state', 'restoreDshState'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -409,6 +415,35 @@ export function parseArgs(argv) {
     throw new InitError('BAD_ARGUMENT', `init: 未知参数「${arg}」`, '可用参数见 --help。');
   }
   if (options.help) return options;
+  if (options.restoreDshState !== undefined) {
+    if (options.profile === undefined) {
+      throw new InitError('BAD_ARGUMENT', 'init: 缺少 --profile heluo-desktop', '本安装器只管理桌面应用独占的 heluo-desktop profile。');
+    }
+    if (options.profile !== DESKTOP_PROFILE) {
+      throw new InitError(
+        'PROFILE_INVALID',
+        `init: 不支持的 profile「${options.profile}」`,
+        '只接受 heluo-desktop。',
+      );
+    }
+    const allowed = new Set([
+      '--restore-dsh-state',
+      options.restoreDshState,
+      `--restore-dsh-state=${options.restoreDshState}`,
+      '--profile',
+      DESKTOP_PROFILE,
+      `--profile=${DESKTOP_PROFILE}`,
+      '--maintenance',
+      '--json',
+    ]);
+    if (argv.some((arg) => !allowed.has(arg))) {
+      throw new InitError('BAD_ARGUMENT', 'init: --restore-dsh-state 只接受 <快照目录> --profile heluo-desktop --maintenance 与可选的 --json', '完全退出目标桌面应用后重试。');
+    }
+    if (!options.maintenance) {
+      throw new InitError('MAINTENANCE_REQUIRED', 'init: --restore-dsh-state 需要停宿主并以 --maintenance 执行', '完全退出小原 Work 并确认 Host 已停止后，加 --maintenance 重试。');
+    }
+    return options;
+  }
   if (options.prepareDesktopRollback) {
     const allowed = new Set(['--prepare-desktop-rollback', '--profile', `--profile=${DESKTOP_PROFILE}`, DESKTOP_PROFILE, '--maintenance', '--json']);
     if (options.profile !== DESKTOP_PROFILE || !options.maintenance || argv.some((arg) => !allowed.has(arg))) {
@@ -3933,6 +3968,22 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
 
 async function verifyFoundationHost(exec, launch, env, foundation) {
   const result = await runStep(exec, launch, ['--version'], VERIFY_TIMEOUT_MS, 'HOST_VERSION_UNVERIFIED', { env });
+  if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedDsh) {
+    // The embedded entry may stop before any DSH module loads on a failed
+    // pre-upgrade snapshot gate. Preserve its stable marker instead of
+    // misreporting it as a host version mismatch.
+    const upgradeMatch = /^UPGRADE_STATE_FAILED ([A-Z0-9_]+):/mu.exec(result.stderr);
+    if (upgradeMatch !== null) {
+      const subCode = upgradeMatch[1];
+      const reason = /^UPGRADE_STATE_[A-Z0-9_]+$/u.test(subCode) ? subCode.toLowerCase() : 'upgrade_state_failed';
+      throw new InitError(
+        'UPGRADE_STATE_FAILED',
+        '升级前未能完成本地状态备份，原有数据尚未迁移',
+        '请根据提示检查磁盘空间与目录读写权限后重试。',
+        { reason },
+      );
+    }
+  }
   assertHostVersion(result.code === 0 ? result.stdout.trim() : null, foundation);
 }
 
@@ -5979,6 +6030,455 @@ function settlePackageSources({ stage, zone, group, profileDir, env, home, dryRu
   return { zone, npmRegistry: group.npmRegistry, pythonIndex: group.pythonIndex, files: settled };
 }
 
+const DSH_STATE_BACKUP_SCHEMA = 'heluo-dsh-state-backup/1';
+const DSH_STATE_RESTORE_RECEIPT_SCHEMA = 'heluo-dsh-state-restore/1';
+const DSH_STATE_UNITS = Object.freeze([
+  Object.freeze({ unit: 'workspace', relativePath: 'storages/workspace.json' }),
+  Object.freeze({ unit: 'schedule', relativePath: 'storages/schedule.json' }),
+]);
+
+function computeDshStateSourceDigest(stateVersions, files) {
+  const canonical = {
+    stateVersions: {
+      workspace: stateVersions.workspace,
+      schedule: stateVersions.schedule,
+    },
+    files: DSH_STATE_UNITS.map(({ unit }) => {
+      const entry = files.find((item) => item.unit === unit);
+      const present = entry?.present === true;
+      return {
+        unit,
+        present,
+        bytes: present ? entry.bytes : 0,
+        sha256: present ? entry.sha256 : null,
+      };
+    }),
+  };
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+// Keep restore helpers self-contained inside this single-file installer (copied standalone by copyEmployeeInstaller).
+function writeAndFsyncPrivateFile(filePath, content, mode = 0o600) {
+  const fd = openSync(filePath, 'wx', mode);
+  try {
+    writeFileSync(fd, content);
+    try { chmodSync(filePath, mode); } catch {}
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function fsyncDirectoryBestEffort(dirPath) {
+  if (process.platform === 'win32') return;
+  let fd;
+  try {
+    fd = openSync(dirPath, 'r');
+    fsyncSync(fd);
+  } catch {
+    // Some filesystems do not support directory fsync; file fsyncs already succeeded.
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+  }
+}
+
+function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
+  const invalid = (detail) => new InitError(
+    'DSH_STATE_SNAPSHOT_INVALID',
+    `init: 状态快照校验失败：${detail}`,
+    '请确认传入由升级状态门禁生成的完整快照目录，且当前安装器随包的 DSH 版本与快照 target.dshVersion 一致。',
+  );
+  if (typeof snapshotDir !== 'string' || snapshotDir.trim() === '') throw invalid('未提供快照目录');
+  const invalidStat = (path, label) => {
+    try {
+      return lstatSync(path, { throwIfNoEntry: false });
+    } catch (error) {
+      throw invalid(`${label} 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+    }
+  };
+  const resolvedDir = resolve(snapshotDir.trim());
+  const dirStat = invalidStat(resolvedDir, '快照目录');
+  if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw invalid('快照目录不存在或为符号链接');
+  }
+  const manifestPath = join(resolvedDir, 'manifest.json');
+  const manifestStat = invalidStat(manifestPath, 'manifest.json');
+  if (manifestStat === undefined || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+    throw invalid('快照目录缺少普通文件 manifest.json');
+  }
+  let manifestText;
+  try {
+    manifestText = readFileSync(manifestPath, 'utf8');
+  } catch (error) {
+    throw invalid(`manifest.json 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestText);
+  } catch {
+    throw invalid('manifest.json 不是有效 JSON');
+  }
+  if (!isPlainObject(manifest) || manifest.schema !== DSH_STATE_BACKUP_SCHEMA) {
+    throw invalid('manifest.schema 不匹配');
+  }
+  if (typeof manifest.createdAt !== 'string' || Number.isNaN(Date.parse(manifest.createdAt))) {
+    throw invalid('manifest.createdAt 无效');
+  }
+  if (!isPlainObject(manifest.source) || manifest.source.profile !== DESKTOP_PROFILE
+    || typeof manifest.source.appVersion !== 'string' || manifest.source.appVersion.trim() === ''
+    || !isPlainObject(manifest.source.stateVersions)) {
+    throw invalid('manifest.source 元数据无效');
+  }
+  if (!isPlainObject(manifest.target) || typeof manifest.target.dshVersion !== 'string' || manifest.target.dshVersion.trim() === '') {
+    throw invalid('manifest.target.dshVersion 无效');
+  }
+  if (manifest.target.dshVersion !== expectedHostVersion) {
+    throw new InitError(
+      'DSH_STATE_VERSION_MISMATCH',
+      `init: 状态快照目标版本（${manifest.target.dshVersion}）与当前随包 DSH 版本（${expectedHostVersion}）不一致`,
+      '请在仍安装对应 0.4 应用时执行 --restore-dsh-state，再重装上一 0.3.x 应用。',
+    );
+  }
+  if (typeof manifest.sourceDigest !== 'string' || !SHA256.test(manifest.sourceDigest)) {
+    throw invalid('manifest.sourceDigest 无效');
+  }
+  if (!Array.isArray(manifest.files) || manifest.files.length !== DSH_STATE_UNITS.length) {
+    throw invalid('manifest.files 条目数量无效');
+  }
+  const storagesDir = join(resolvedDir, 'storages');
+  const storagesStat = invalidStat(storagesDir, '快照内 storages');
+  if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
+    throw invalid('快照内 storages 不是普通目录');
+  }
+  const rawByUnit = new Map();
+  for (let index = 0; index < DSH_STATE_UNITS.length; index += 1) {
+    const expected = DSH_STATE_UNITS[index];
+    const entry = manifest.files[index];
+    if (!isPlainObject(entry) || entry.unit !== expected.unit || entry.relativePath !== expected.relativePath) {
+      throw invalid(`manifest.files[${index}] 与预期单元 ${expected.unit} 不符`);
+    }
+    const candidatePath = resolve(resolvedDir, ...entry.relativePath.split('/'));
+    const rel = relative(resolvedDir, candidatePath);
+    if (rel === '' || rel.startsWith('..') || rel.includes(`..${sep}`) || isAbsolute(rel)) {
+      throw invalid(`快照文件路径越出快照目录：${entry.relativePath}`);
+    }
+    const recordedVersion = manifest.source.stateVersions[expected.unit];
+    if (entry.present === true) {
+      if (!Number.isSafeInteger(recordedVersion) || recordedVersion < 0
+        || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0
+        || typeof entry.sha256 !== 'string' || !SHA256.test(entry.sha256)) {
+        throw invalid(`${expected.unit} 清单元数据无效`);
+      }
+      const fileStat = invalidStat(candidatePath, `快照文件 ${entry.relativePath}`);
+      if (storagesStat === undefined || fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        throw invalid(`快照文件 ${entry.relativePath} 缺失或不是普通文件`);
+      }
+      let rawBytes;
+      try {
+        rawBytes = readFileSync(candidatePath);
+      } catch (error) {
+        throw invalid(`快照文件 ${entry.relativePath} 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+      }
+      const digest = createHash('sha256').update(rawBytes).digest('hex');
+      if (rawBytes.length !== entry.bytes || digest !== entry.sha256) {
+        throw invalid(`快照文件 ${entry.relativePath} 字节数或 SHA-256 摘要不匹配`);
+      }
+      let parsedUnit;
+      try {
+        const text = rawBytes.toString('utf8');
+        if (text.includes('\uFFFD')) throw new Error();
+        parsedUnit = JSON.parse(text);
+      } catch {
+        throw invalid(`快照文件 ${entry.relativePath} 不是有效 JSON`);
+      }
+      if (!isPlainObject(parsedUnit?.unit) || parsedUnit.unit.name !== expected.unit || parsedUnit.unit.version !== recordedVersion) {
+        throw invalid(`快照文件 ${entry.relativePath} 的单元名或版本与清单不一致`);
+      }
+      rawByUnit.set(expected.unit, rawBytes);
+    } else if (entry.present === false) {
+      if (recordedVersion !== null || entry.bytes !== 0 || entry.sha256 !== null) {
+        throw invalid(`absent 单元 ${expected.unit} 的清单字段无效`);
+      }
+      if (invalidStat(candidatePath, `absent 单元 ${expected.unit}`) !== undefined) {
+        throw invalid(`absent 单元 ${expected.unit} 在快照目录内不应存在文件`);
+      }
+    } else {
+      throw invalid(`${expected.unit} 的 present 字段无效`);
+    }
+  }
+  if (manifest.sourceDigest !== computeDshStateSourceDigest(manifest.source.stateVersions, manifest.files)) {
+    throw invalid('manifest.sourceDigest 与文件条目摘要不一致');
+  }
+  return { snapshotDir: resolvedDir, manifest, rawByUnit };
+}
+
+function lstatRestoreOrThrow(path, label) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法检查${label}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
+}
+
+function statRestoreOrThrow(path, label) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法检查${label}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
+}
+
+function ensurePrivateRestoreDir(dirPath) {
+  const stat = lstatRestoreOrThrow(dirPath, `目录 ${dirPath}`);
+  if (stat !== undefined) {
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new InitError('DSH_STATE_RESTORE_FAILED', `init: 目录 ${dirPath} 不是普通目录`, '检查 DSH_HOME 目录结构与符号链接后重试。');
+    }
+    try { chmodSync(dirPath, 0o700); } catch {}
+    return;
+  }
+  try {
+    mkdirSync(dirPath, { mode: 0o700 });
+    try { chmodSync(dirPath, 0o700); } catch {}
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法创建目录 ${dirPath}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
+}
+
+function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
+  const homeStat = lstatRestoreOrThrow(dshHome, ' DSH_HOME');
+  if (homeStat !== undefined) {
+    const resolvedHomeStat = homeStat.isSymbolicLink()
+      ? statRestoreOrThrow(dshHome, ' DSH_HOME')
+      : homeStat;
+    if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+      throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
+    }
+  }
+  const storagesDir = join(dshHome, 'storages');
+  const storagesStat = lstatRestoreOrThrow(storagesDir, ' DSH_HOME/storages');
+  if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
+    throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME/storages 不是普通目录', '检查 DSH_HOME/storages 目录权限与结构后重试。');
+  }
+  const activeFiles = new Map();
+  for (const { unit, relativePath } of DSH_STATE_UNITS) {
+    const activePath = join(dshHome, ...relativePath.split('/'));
+    const stat = lstatRestoreOrThrow(activePath, `当前活动文件 ${relativePath}`);
+    if (stat !== undefined && (stat.isSymbolicLink() || !stat.isFile())) {
+      throw new InitError('DSH_STATE_RESTORE_FAILED', `init: 当前活动文件 ${relativePath} 不是普通文件`, '请人工核查后再恢复。');
+    }
+    activeFiles.set(unit, { relativePath, activePath, existed: stat !== undefined });
+  }
+  if (!existsSync(dshHome)) ensurePrivateRestoreDir(dshHome);
+  const archivesDir = join(dshHome, 'enterprise-archives');
+  const stateRoot = join(archivesDir, 'dsh-state');
+  ensurePrivateRestoreDir(archivesDir);
+  ensurePrivateRestoreDir(stateRoot);
+  const needsStoragesDir = verifiedSnapshot.manifest.files.some((entry) => entry.present)
+    || [...activeFiles.values()].some((item) => item.existed);
+  if (needsStoragesDir) ensurePrivateRestoreDir(storagesDir);
+
+  let stampDate = new Date();
+  const compact = (d) => d.toISOString().replace(/[-:.]/gu, '');
+  let backupDir = join(stateRoot, `restore-before-${compact(stampDate)}`);
+  while (lstatRestoreOrThrow(backupDir, '备份目录') !== undefined) {
+    stampDate = new Date(stampDate.getTime() + 1);
+    backupDir = join(stateRoot, `restore-before-${compact(stampDate)}`);
+  }
+  const backupStoragesDir = join(backupDir, 'storages');
+  const receiptPath = join(backupDir, 'restore-receipt.json');
+  const stagedTempFiles = new Map();
+  const movedAside = [];
+  const restored = [];
+
+  const writeReceipt = (payload) => {
+    const tmpReceipt = join(backupDir, `.tmp-receipt-${randomUUID()}.json`);
+    try {
+      writeAndFsyncPrivateFile(tmpReceipt, `${JSON.stringify(payload, null, 2)}\n`, 0o600);
+      renameSync(tmpReceipt, receiptPath);
+    } finally {
+      try { rmSync(tmpReceipt, { force: true }); } catch {}
+    }
+  };
+
+  // Best-effort return to the exact pre-restore active state after a failed transaction:
+  // moved-aside originals go back to active paths, and files that did not exist before
+  // the restore are removed again.
+  const rollbackMovedAside = () => {
+    const rolledBack = [];
+    const rollbackFailures = [];
+    for (const relativePath of [...movedAside].reverse()) {
+      const activePath = join(dshHome, ...relativePath.split('/'));
+      const asidePath = join(backupDir, ...relativePath.split('/'));
+      try {
+        const asideStat = lstatSync(asidePath, { throwIfNoEntry: false });
+        if (asideStat === undefined || asideStat.isSymbolicLink() || !asideStat.isFile()) {
+          throw Object.assign(new Error('aside backup is missing'), { code: 'ASIDE_MISSING' });
+        }
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        let replacedPath = null;
+        if (activeStat !== undefined) {
+          if (!restored.includes(relativePath) || activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('active path is occupied'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          replacedPath = join(backupDir, `.rollback-replaced-${relativePath.replace(/\//gu, '-')}-${randomUUID()}`);
+          renameSync(activePath, replacedPath);
+        }
+        try {
+          renameSync(asidePath, activePath);
+        } catch (renameError) {
+          if (replacedPath !== null) {
+            try { renameSync(replacedPath, activePath); } catch {}
+          }
+          throw renameError;
+        }
+        if (replacedPath !== null) {
+          try { rmSync(replacedPath, { force: true }); } catch {}
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    // Restored files with no moved-aside original were absent before this restore.
+    for (const relativePath of [...restored].reverse()) {
+      if (movedAside.includes(relativePath)) continue;
+      const activePath = join(dshHome, ...relativePath.split('/'));
+      try {
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        if (activeStat !== undefined) {
+          if (activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('restored path is not a regular file'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          rmSync(activePath, { force: true });
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    if (rolledBack.length > 0 && needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
+    return { rolledBack, rollbackFailures };
+  };
+
+  try {
+    mkdirSync(backupDir, { mode: 0o700 });
+    try { chmodSync(backupDir, 0o700); } catch {}
+    mkdirSync(backupStoragesDir, { mode: 0o700 });
+    try { chmodSync(backupStoragesDir, 0o700); } catch {}
+
+    for (const entry of verifiedSnapshot.manifest.files) {
+      if (!entry.present) continue;
+      const rawBytes = verifiedSnapshot.rawByUnit.get(entry.unit);
+      const tempRestorePath = join(storagesDir, `.tmp-restore-${entry.unit}-${randomUUID()}.json`);
+      stagedTempFiles.set(entry.unit, tempRestorePath);
+      writeAndFsyncPrivateFile(tempRestorePath, rawBytes, 0o600);
+      const checkBytes = readFileSync(tempRestorePath);
+      const checkDigest = createHash('sha256').update(checkBytes).digest('hex');
+      if (checkBytes.length !== entry.bytes || checkDigest !== entry.sha256) {
+        throw new InitError('DSH_STATE_RESTORE_FAILED', `init: 恢复预写入文件 ${entry.relativePath} 校验失败`);
+      }
+    }
+
+    writeReceipt({
+      schema: DSH_STATE_RESTORE_RECEIPT_SCHEMA,
+      status: 'in-progress',
+      startedAt: stampDate.toISOString(),
+      snapshot: verifiedSnapshot.snapshotDir,
+      movedAside: [],
+      restored: [],
+    });
+
+    for (const { unit, relativePath } of DSH_STATE_UNITS) {
+      const active = activeFiles.get(unit);
+      if (!active.existed) continue;
+      renameSync(active.activePath, join(backupDir, ...relativePath.split('/')));
+      movedAside.push(relativePath);
+    }
+    fsyncDirectoryBestEffort(backupStoragesDir);
+
+    onRestoreStep?.('after-move-aside', { backupDir, storagesDir });
+
+    for (const entry of verifiedSnapshot.manifest.files) {
+      if (!entry.present) continue;
+      const tempRestorePath = stagedTempFiles.get(entry.unit);
+      renameSync(tempRestorePath, activeFiles.get(entry.unit).activePath);
+      stagedTempFiles.delete(entry.unit);
+      restored.push(entry.relativePath);
+      onRestoreStep?.('after-restore-file', { relativePath: entry.relativePath, backupDir, storagesDir });
+    }
+    if (needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
+
+    writeReceipt({
+      schema: DSH_STATE_RESTORE_RECEIPT_SCHEMA,
+      status: 'dsh-state-restored',
+      completedAt: new Date().toISOString(),
+      snapshot: verifiedSnapshot.snapshotDir,
+      movedAside,
+      restored,
+    });
+    fsyncDirectoryBestEffort(backupDir);
+  } catch (error) {
+    for (const tempPath of stagedTempFiles.values()) {
+      try { rmSync(tempPath, { force: true }); } catch {}
+    }
+    const rollback = movedAside.length === 0 && restored.length === 0
+      ? { rolledBack: [], rollbackFailures: [] }
+      : rollbackMovedAside();
+    if (existsSync(backupDir)) {
+      try {
+        writeReceipt({
+          schema: DSH_STATE_RESTORE_RECEIPT_SCHEMA,
+          status: 'failed',
+          failedAt: new Date().toISOString(),
+          snapshot: verifiedSnapshot.snapshotDir,
+          movedAside,
+          restored,
+          rolledBack: rollback.rolledBack,
+          rollbackFailures: rollback.rollbackFailures,
+          error: error?.code ?? error?.message ?? 'UNKNOWN',
+        });
+      } catch {}
+      fsyncDirectoryBestEffort(backupDir);
+    }
+    const rollbackComplete = rollback.rollbackFailures.length === 0;
+    const rollbackNext = rollbackComplete
+      ? '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。'
+      : '恢复失败且部分活动状态未能自动回滚，请根据 restore-receipt.json 与旁路备份人工核查。';
+    if (error instanceof InitError) {
+      if (existsSync(backupDir)) error.backup = backupDir;
+      error.next = rollbackNext;
+      throw error;
+    }
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 恢复状态快照失败（${error?.code ?? error?.message ?? 'UNKNOWN'}）`,
+      rollbackNext,
+      existsSync(backupDir) ? { backup: backupDir } : undefined,
+    );
+  }
+
+  return {
+    snapshot: verifiedSnapshot.snapshotDir,
+    restored,
+    backup: backupDir,
+  };
+}
+
 /**
  * 执行一次初始化。
  *
@@ -6072,6 +6572,46 @@ export async function runInit(input = {}) {
     }
     if (options.help) {
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
+    }
+    if (options.restoreDshState !== undefined) {
+      const dshHome = dshHomeOf(env, home);
+      const homeStat = lstatRestoreOrThrow(dshHome, ' DSH_HOME');
+      if (homeStat !== undefined) {
+        const resolvedHomeStat = homeStat.isSymbolicLink()
+          ? statRestoreOrThrow(dshHome, ' DSH_HOME')
+          : homeStat;
+        if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+          throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
+        }
+      }
+      const expectedHostVersion = typeof input.hostVersion === 'string' && input.hostVersion.trim() !== ''
+        ? input.hostVersion.trim()
+        : DEFAULT_HOST_VERSION;
+      const verifiedSnapshot = verifyDshStateSnapshotForRestore(options.restoreDshState, expectedHostVersion);
+      const dir = join(dshHome, 'profiles', options.profile);
+      // Serializes offline installer/maintenance operations (.heluo-desktop.heluo-foundation-lock);
+      // the desktop app and DSH Host must already be stopped as required by --maintenance.
+      releaseLock = acquireFoundationLock({ name: options.profile, dir });
+      const restoredOutcome = executeDshStateRestore({
+        dshHome,
+        verifiedSnapshot,
+        onRestoreStep: input.onRestoreStep,
+      });
+      lines.push(`状态恢复：已将活动状态移入旁路备份 ${restoredOutcome.backup}，从快照 ${restoredOutcome.snapshot} 恢复 ${restoredOutcome.restored.length} 个状态文件`);
+      lines.push('下一步：确认 0.4 应用与 Host 已停止后，重装上一 0.3.x 发行安装包并启动。');
+      return {
+        code: 0,
+        lines,
+        warnings,
+        result: {
+          ok: true,
+          status: 'dsh-state-restored',
+          profile: options.profile,
+          snapshot: restoredOutcome.snapshot,
+          restored: restoredOutcome.restored,
+          backup: restoredOutcome.backup,
+        },
+      };
     }
     if (options.prepareDesktopRollback) {
       const dir = join(dshHomeOf(env, home), 'profiles', options.profile);
@@ -7305,6 +7845,7 @@ export async function runInit(input = {}) {
     },
       ...(known.networkZone === undefined ? {} : { networkZone: known.networkZone }),
       ...(known.rollback === undefined ? {} : { rollback: known.rollback }),
+      ...(known.backup === undefined ? {} : { backup: known.backup }),
       ...(toolchain === null ? {} : { toolchain }),
       ...soFar() };
     // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；命令行直接运行时照旧不打印它们。

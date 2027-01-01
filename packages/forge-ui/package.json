@@ -6,7 +6,7 @@
   "description": "Build-time static UI SDK for XiaoYuan Work DSH plugins (tokens, primitives facade, patterns, runtime helpers, JSX shim, build preset, and design guards).",
   "engines": {
     "node": ">=24.22.3",
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "exports": {
     ".": {

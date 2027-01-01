@@ -16,7 +16,7 @@ test('connection.admit for the owner Peer is the only success path', () => {
     { connection: admitting },
     { requestRejection: () => undefined },
     { authentication: { authenticate: () => ({ peer: ownerPeer() }) } },
-    { 'connection.authentication': { authenticate: () => ({ peer: ownerPeer() }) } },
+    { 'connection:authentication': { authenticate: () => ({ peer: ownerPeer() }) } },
   ]) assert.equal(rejectionFor(legacy), 503);
 });
 
@@ -112,7 +112,7 @@ test('bindConnectionAdmission declares both services and releases the binding', 
     },
   };
   const admission = bindConnectionAdmission(ctx);
-  assert.deepEqual(deps, ['connection', 'connection.authentication']);
+  assert.deepEqual(deps, ['connection', 'connection:authentication']);
   assert.equal(admission.getConnection(), undefined);
   const connection = { admit: () => ({ peer: ownerPeer() }) };
   mount({ connection });

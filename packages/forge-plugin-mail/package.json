@@ -7,7 +7,7 @@
   "description": "XiaoYuan Mail native DSH plugin for safe enterprise mailbox browsing, reading, composing, and controlled sending.",
   "engines": {
     "node": ">=24.22.3",
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "main": "./src/index.mjs",
   "exports": {

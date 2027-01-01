@@ -54,7 +54,7 @@
 | `@deepseek-ai/dsh-tool-ask-user`（`ask_user_question`） | 宿主内置交互工具 | Web `standard` preset 默认启用 | Skill 指引回退为 Markdown 编号选项文本收集用户回答，不阻断澄清主流程 |
 | `@deepseek-ai/dsh-attachment-local` & `dsh-skill-office` | 宿主附件与 Word 能力 | Web 默认启用 | 无法自动处理本地附件或直接导出 `.docx` 时，`doc_deliver` 检查缺档并向用户明确提示缺失能力与补救路径 |
 | `@deepseek-ai/dsh-skill`（`skills.registerProvider`） | 宿主可选 Skill 服务 | 宿主可挂载 | `src/index.mjs` 动态探测缺失时不抛错不阻塞启动，4 个原子工具与工作台弹窗仍可用 |
-| `uiConversation` / `remote.workspaceFiles` / `fileActions` | 宿主客户端可选服务 | 随 [.dsh-version](../../../.dsh-version) | `client.js` 动态检测：缺失 `uiConversation` 时不挂载 `turnTail` 卡片；缺失 `fileActions` 时下载按钮无缝回落至同源受控 HTTP 下载端点 |
+| `uiConversation` / `remote:workspaceFiles` / `fileActions` | 宿主客户端可选服务 | 随 [.dsh-version](../../../.dsh-version) | `client.js` 动态检测：缺失 `uiConversation` 时不挂载 `turnTail` 卡片；缺失 `fileActions` 时下载按钮无缝回落至同源受控 HTTP 下载端点 |
 | `@heluo/forge-core-iam`（`iam`） | 同仓认证服务 | `workspace:*` | 未登录时 DOP/RMP/附件/模板拉取一律 Fail-Closed 报 `UNAUTHORIZED`；内置中性母版仍可供纯离线单测与草稿参考 |
 
 ## 4. 扩展形态与边界
@@ -222,7 +222,7 @@ export interface DocDeliverArgs {
      - 仅当当前 Turn 存在有效 `delivery` 记录时渲染，位于最终回复正文正下方、消息动作页脚上方，复用宿主圆角、边框与字体变量；
      - **卡片展示内容**：Word 文档标题与文件名、所选模板徽章、文件体积、参考来源胶囊标签（如有 `reqCode` 与关联资料数）；
      - **一期动作按钮**：
-       - 主按钮 **`下载 Word (.docx)`**：优先通过宿主原生 `ctx.remote.workspaceFiles.readBytes(sessionId, docxPath)` 读出 `Uint8Array` 后调用 `ctx.fileActions.save({ url: ..., name: fileName, mediaType: DOCX_MIME, read }, 'download')` 触发浏览器原生下载（Desktop 端兼容另存为）；若当前运行环境未暴露 `workspaceFiles` 或 `fileActions`，自动降级为携带 `x-forge-workbench-request: 1` 请求 `/api/forge-devops-workbench/deliverables/${deliveryId}/download` 触发 `Blob` 下载并带明确失败与重试状态反馈；
+       - 主按钮 **`下载 Word (.docx)`**：优先通过宿主原生 `ctx.remote.workspaceFiles.readBytes(sessionId, { path: docxPath, ...(hostId ? { hostId } : {}) }, {}, signal)` 读出 `Uint8Array` 后调用 `ctx.fileActions.save({ url: ..., name: fileName, mediaType: DOCX_MIME, read }, 'download')` 触发浏览器原生下载（Desktop 端兼容另存为）；若当前运行环境未暴露 `workspaceFiles` 或 `fileActions`，自动降级为携带 `x-forge-workbench-request: 1` 请求 `/api/forge-devops-workbench/deliverables/${deliveryId}/download` 触发 `Blob` 下载并带明确失败与重试状态反馈；
        - 次按钮 **`侧边栏预览`**：直接调用 `owner.openFile(docxPath)` 在 DSH 右侧栏预览生成结果；
      - **二期扩展预留（一期界面零暴露）**：卡片组件结构与 `delivery` 模型预留 `reqCode`、`canSaveToRdp` 等扩展槽，二期启用后在卡片右侧增加「保存至需求管理平台」按钮，点击后弹出独立确认弹窗，在其中确认目标需求、文档名并由用户主动决定是否勾选「智能标注需求条目」，确认后再发起受控写入；
    - 同时向 `tool.call.toolview`（`key: 'forge_workbench_doc_render'` 与 `'forge_workbench_doc_deliver'`）注册单行过程视图，折叠展示文档名、模板名与渲染/校验状态；针对 `forge_workbench_doc_render` 的 `stage: 'append'` 中间响应展示「已暂存文档草稿（第 N 批，+X 节，累计 Y 节）」进度提示，且不在 `turnTail` 触发空白交付卡片。
@@ -319,7 +319,7 @@ flowchart TD
 |---|---|---|---|
 | `POST /rdp/vpgatway/aiprovider/api/llm/search` 在多条文档命中时，生产返回的顶层 JSON 是对象数组 `[{...}, ...]` 还是仅返回单条对象 `{...}`，或是包裹在 `{ data: [...] }` 中？ | 内网智能体 / 需求平台提供方 | 影响召回结果排序展示条数与去重策略（工具解析层将提前兼容三种形态，不阻塞开发） | G1 |
 | `/rdp/vpgatway/aiprovider/api/llm/search` 后续若收紧免鉴权策略，预期采用裸头、IAM Bearer、还是 `_tk` Bearer？ | 需求平台 / AI 网关提供方 | 决定生产环境加鉴权时 `kb-api.mjs` 请求头默认注入链路 | G1 |
-| 目标仓库基线 DSH 版本（[.dsh-version](../../../.dsh-version) `0.2.2-rc.5`）在 Windows / 银河麒麟 Web 与桌面端上，`uiConversation.events`、`conversation.chat.turnTail`、`remote.workspaceFiles` 与 `fileActions` 的实机兼容与样式表现如何？ | 本机基线实机探针与双端联调 | 决定直接走宿主原生文件读取下载还是启用同源 HTTP `/deliverables/:deliveryId/download` 下载通道 | G2 |
+| 目标仓库基线 DSH 版本（[.dsh-version](../../../.dsh-version) `0.2.2-rc.5`）在 Windows / 银河麒麟 Web 与桌面端上，`uiConversation.events`、`conversation.chat.turnTail`、`remote:workspaceFiles` 与 `fileActions` 的实机兼容与样式表现如何？ | 本机基线实机探针与双端联调 | 决定直接走宿主原生文件读取下载还是启用同源 HTTP `/deliverables/:deliveryId/download` 下载通道 | G2 |
 | 二期「保存至需求管理平台」按钮所需的 `saveDoc` 创建/覆写文档接口、实体 `56` 条目写入接口、「智能标注条目」调用协议与权限校验口径 | 需求管理平台提供方与安全策略组 | 仅影响二期受控写回交付与条目智能标注能力，一期本地生成与下载完全不受阻塞 | 二期 G2 |
 
 ## 13. 一期实施内容与实测边界

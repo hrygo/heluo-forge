@@ -378,10 +378,11 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
       'dsh/node_modules/@deepseek-ai/libreoffice-kit-win32-x64/program/types/rdb.xcd',
       'dsh/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js',
       'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/current.json',
-      'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/3dce05ce05a26f96dddc4a949158760a58fd77335df1a2fa81d1736109d19671/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
       'dsh/node_modules/@deepseek-ai/dsh-cua-macos/lib/index.js',
       'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
       'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator',
+      'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator.json',
       'dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/cua-helper.json',
       'dsh/node_modules/@deepseek-ai/dsh-cua-windows/lib/index.js',
       'dsh/node_modules/open/xdg-open',
@@ -478,8 +479,11 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
     'open/xdg-open',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
     '@deepseek-ai/libreoffice-kit-win32-x64/program/soffice.bin',
-    '@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/Info.plist',
+    '@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/3dce05ce05a26f96dddc4a949158760a58fd77335df1a2fa81d1736109d19671/DSH Computer Use.app/Contents/Info.plist',
+    '@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64/3dce05ce05a26f96dddc4a949158760a58fd77335df1a2fa81d1736109d19671/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
     '@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
+    '@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator',
+    '@deepseek-ai/dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator.json',
     '@deepseek-ai/dsh-cua-windows/native/bin/win-x64/cua-helper.json',
   ]) {
     assert.equal(isUnpacked(N + unpacked), true, unpacked);
@@ -513,13 +517,15 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
   assert.equal(isUnpacked('brand/xiaoyuan-failed.png'), false);
 });
 
-test('0.3.0-rc.2 的 CUA 原生包按真实包名整棵 native/bin 解包，包内其余文件仍进归档', () => {
+test('0.4.0-rc.2 的 CUA 原生包按真实包名整棵 native/bin 解包，包内其余文件仍进归档', () => {
   const N = 'dsh/node_modules/@deepseek-ai/';
-  // dsh-cua-macos 的哈希目录取自按 0.3.0-rc.2 暂存的 native/bin；另两者的原生目录取自各自上游包。
+  // dsh-cua-macos 的哈希目录取自按 0.4.0-rc.2 暂存的 native/bin；另两者的原生目录取自各自上游包。
   for (const unpacked of [
     'dsh-cua-macos/native/bin/darwin-arm64/current.json',
-    'dsh-cua-macos/native/bin/darwin-arm64/34d73eda7a98f952774fa4a1c46c315eb54947406dd00122bf3f1b14b4c13792/DSH Computer Use.app/Contents/Info.plist',
+    'dsh-cua-macos/native/bin/darwin-arm64/3dce05ce05a26f96dddc4a949158760a58fd77335df1a2fa81d1736109d19671/DSH Computer Use.app/Contents/Info.plist',
+    'dsh-cua-macos/native/bin/darwin-arm64/3dce05ce05a26f96dddc4a949158760a58fd77335df1a2fa81d1736109d19671/DSH Computer Use.app/Contents/MacOS/dsh-cua-native',
     'dsh-cua-animations/native/bin/darwin-arm64/WindowBorder.metal',
+    'dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator',
     'dsh-cua-animations/native/bin/darwin-arm64/dsh-cua-animator.json',
     'dsh-cua-windows/native/bin/win-x64/cua-helper.json',
     'dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.exe.config',
@@ -540,7 +546,7 @@ test('0.3.0-rc.2 的 CUA 原生包按真实包名整棵 native/bin 解包，包�
   }
 });
 
-test('0.3.0-rc.2 的 CUA 原生包以 native/bin 整棵文件集交给 electron-builder', (t) => {
+test('0.4.0-rc.2 的 CUA 原生包以 native/bin 整棵文件集交给 electron-builder', (t) => {
   const resourcesDir = temp(t);
   const trees = ['dsh-cua-macos', 'dsh-cua-animations', 'dsh-cua-windows'];
   for (const name of trees) {
@@ -551,7 +557,7 @@ test('0.3.0-rc.2 的 CUA 原生包以 native/bin 整棵文件集交给 electron-
   assert.deepEqual(unpackedTrees(resourcesDir).map((tree) => tree.to), trees.map((name) => `dsh/node_modules/@deepseek-ai/${name}/native/bin`));
   const slices = unpackedTrees(resourcesDir).map((tree) => resolve(tree.from));
   assert.deepEqual(slices, trees.map((name) => resolve(resourcesDir, `dsh/node_modules/@deepseek-ai/${name}/native/bin`)));
-  // 0.3.0-rc.2 的 npm 包不自带生成后的动画原生目录；没有树时让出文件集，但有树时规则仍然生效。
+  // npm 包不自带生成后的动画原生目录时让出文件集，有树时规则仍然生效。
   rmSync(join(resourcesDir, 'dsh/node_modules/@deepseek-ai/dsh-cua-animations/native/bin'), { recursive: true });
   assert.deepEqual(unpackedTrees(resourcesDir).map((tree) => tree.to), [
     'dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin',

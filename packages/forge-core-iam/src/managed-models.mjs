@@ -22,6 +22,7 @@ import { failureCode, gatewayCode, IMAGE_REQUEST_CODES, USER_CODE_BY_INTERNAL } 
 import { alignHostDefaultModel, initializeHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
 import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall, observeModelCompletion } from './model-transport.mjs';
+import { AUXILIARY_MODEL_TASKS } from './auxiliary-model.mjs';
 import {
   NO_RETRY_POLICY,
   THINKING_LEVELS,
@@ -30,6 +31,8 @@ import {
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   DEFAULT_COMPACTION_BUDGET,
+  MIN_CONTEXT_WINDOW,
+  computeCompactionBudget,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -38,9 +41,9 @@ import {
   validateManagedModels,
   validateModelOptions,
   contextWindowIssue,
-  maxSolvableMaxTokens,
   defaultMaxTokensForContext,
   restoreModelOption,
+  isRestoredModelSolvable,
   parseCapacity,
   formatCapacity,
   buildReasoningEffortRange,
@@ -49,6 +52,9 @@ import {
   applyModelOptions,
   pickDefaultModel,
 } from './model-options.mjs';
+
+const AUXILIARY_PURPOSES = new Set(AUXILIARY_MODEL_TASKS);
+const isAuxiliaryPurpose = purpose => typeof purpose === 'string' && AUXILIARY_PURPOSES.has(purpose);
 
 function hasModelDelta(chunk) {
   if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
@@ -67,7 +73,8 @@ export {
   MAX_USER_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   DEFAULT_COMPACTION_BUDGET,
-  maxSolvableMaxTokens,
+  MIN_CONTEXT_WINDOW,
+  computeCompactionBudget,
   isModelId,
   MAX_MANUAL_MODELS,
   MAX_MODEL_ID_LENGTH,
@@ -333,7 +340,7 @@ export const assertSendableCredential = key => {
  * A stored selection maps model id → overrides. An empty object is a real
  * value: it means "enabled, but nothing overridden".
  */
-function normalizeSelection(value, { restoring = false, models, deferCompaction = false, maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
+function normalizeSelection(value, { restoring = false, models, maxContextWindow = MAX_USER_CONTEXT_WINDOW } = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const baseById = restoring && Array.isArray(models)
     ? new Map(models.filter(m => m && typeof m.id === 'string').map(m => [m.id, m]))
@@ -342,16 +349,18 @@ function normalizeSelection(value, { restoring = false, models, deferCompaction 
   for (const [id, option] of Object.entries(value)) {
     if (!isModelId(id)) continue;
     let fields = option && typeof option === 'object' && !Array.isArray(option) ? { ...option } : {};
-    // An older Host could save a larger window or an incompatible (W, O) pair.
-    // Preserve the enabled entry and compatible settings without mutating storage.
-    // New submissions are validated before normalization in applyOptions.
+    // An older Host could save a larger window or a sub-minimum context override.
+    // Drop incompatible overrides on restore, and never silently enable a model
+    // whose effective context window still fails 0.4 compaction solvability.
     if (restoring) {
+      const model = baseById?.get(id);
       fields = restoreModelOption(fields, {
         maxContextWindow,
-        model: baseById?.get(id),
         compactionBudget: DEFAULT_COMPACTION_BUDGET,
-        deferCompaction,
       });
+      if (!isRestoredModelSolvable(fields, { maxContextWindow, model, compactionBudget: DEFAULT_COMPACTION_BUDGET })) {
+        continue;
+      }
     }
     entries.push([id, fields]);
   }
@@ -457,7 +466,7 @@ function catalogEntry(item, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   const streaming = declaredStreaming(capabilities);
   const compliance = declaredCompliance(item?.compliance);
   const effectiveContextWindow = contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow);
-  const defaultMaxTokens = defaultMaxTokensForContext(effectiveContextWindow, DEFAULT_COMPACTION_BUDGET);
+  const defaultMaxTokens = defaultMaxTokensForContext(effectiveContextWindow);
   return {
     id: item.id,
     name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id,
@@ -547,6 +556,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
   }
   const provider = config.defaultProvider;
+  const configuredAuxiliaryModelId = typeof config?.auxiliaryModel === 'string' && isModelId(config.auxiliaryModel.trim())
+    ? config.auxiliaryModel.trim()
+    : '';
+  const isConfiguredAuxiliaryModel = id => Boolean(configuredAuxiliaryModelId) && id === configuredAuxiliaryModelId;
   // The native transport prefers the session-bound dispatch port. Adapters
   // without that port can resolve the IAM token for the current call.
   const resolveIamToken = typeof iam.getAccessToken === 'function' ? () => iam.getAccessToken() : undefined;
@@ -575,15 +588,34 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   const settingsIdentity = (view) => JSON.stringify([identity(view), iam.getModelAuthorizationEpoch?.() ?? null]);
   const enabled = id => Object.hasOwn(modelOptions, id);
   const streamable = id => rawModels.find(item => item.id === id)?.streaming !== false;
+  const compactionSolvableEntry = entry => Boolean(entry) && computeCompactionBudget(
+    entry.contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, maxContextWindow),
+    entry.maxTokens ?? DEFAULT_MAX_TOKENS,
+    DEFAULT_COMPACTION_BUDGET,
+  ).solvable;
+  const solvableId = id => {
+    const entry = models.find(item => item.id === id) ?? rawModels.find(item => item.id === id);
+    return entry ? compactionSolvableEntry(entry) : true;
+  };
   // One contract code, four causes that must not be conflated (issue #206).
   const DENIED_LOCALLY = Object.freeze({ code: 'ENTERPRISE_MODEL_NOT_ALLOWED', message: '该模型在本机未启用，请在设置中启用。' });
   const NOT_IN_CATALOG = Object.freeze({ code: 'ENTERPRISE_MODEL_NOT_ALLOWED', message: '企业目录未提供该模型。' });
   const NOT_STREAMABLE = Object.freeze({ code: 'ENTERPRISE_MODEL_NOT_ALLOWED', message: NOT_STREAMABLE_MESSAGE });
+  const CONTEXT_BELOW_MIN = Object.freeze({
+    code: 'ENTERPRISE_MODEL_NOT_ALLOWED',
+    message: `该模型的上下文窗口低于压缩预留最低要求（${MIN_CONTEXT_WINDOW}），无法在对话中使用。`,
+  });
   const INTERNAL_REFUSAL = Object.freeze({ code: 'IAM_INTERNAL', message: '内部错误，请重试；持续失败请联系管理员。' });
   // The waterfall sees every provider this host may route to: a foreign route
   // there is a policy refusal, not a caller bug.
   const FOREIGN_PROVIDER = Object.freeze({ code: 'ENTERPRISE_MODEL_NOT_ALLOWED', message: '企业环境仅允许使用企业模型。' });
-  function denialFor(route, model, { guard = false } = {}) {
+  function auxiliaryModelEntry(route, model) {
+    if (route !== provider || !isConfiguredAuxiliaryModel(model)) return undefined;
+    const raw = rawModels.find(item => item.id === model && item.source === 'gateway');
+    if (!raw || raw.streaming === false) return undefined;
+    return models.find(item => item.id === model) ?? raw;
+  }
+  function denialFor(route, model, { guard = false, purpose } = {}) {
     if (route !== provider) return guard ? FOREIGN_PROVIDER : INTERNAL_REFUSAL;
     const entry = models.find(item => item.id === model) ?? rawModels.find(item => item.id === model);
     if (!entry) {
@@ -600,13 +632,20 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       return NOT_IN_CATALOG;
     }
     if (entry.streaming === false) return NOT_STREAMABLE;
+    if (isConfiguredAuxiliaryModel(model) && entry.source !== 'gateway' && !enabled(model)) {
+      return NOT_IN_CATALOG;
+    }
     if (!enabled(model)) return DENIED_LOCALLY;
+    if (!compactionSolvableEntry(entry) && !isAuxiliaryPurpose(purpose)) return CONTEXT_BELOW_MIN;
     return null;
   }
-  const selectableId = id => enabled(id) && streamable(id);
+  const selectableId = id => enabled(id) && streamable(id) && solvableId(id);
   const callable = model => selectableId(typeof model === 'string' ? model : model.id);
   const enabledModel = (route, model) => route === provider && selectableId(model) ? models.find(item => item.id === model) : undefined;
-  const allowed = (route, model) => Boolean(enabledModel(route, model));
+  const preparableModel = (route, model) => enabledModel(route, model) ?? auxiliaryModelEntry(route, model);
+  const dispatchableModel = request => enabledModel(request.provider, request.model)
+    ?? (isAuxiliaryPurpose(request.purpose) ? auxiliaryModelEntry(request.provider, request.model) : undefined);
+  const allowed = (route, model) => Boolean(preparableModel(route, model));
   const lifetime = new AbortController();
   let lease = new AbortController(); let version = 0; let last; let lastId; let lastSettingsIdentity; let lastSessionIdentity; let lastAuthorization; let deadline; let timer; let disposed = false; let backend; let flight;
   let clockExpiryVersion;
@@ -806,7 +845,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             // Directory metadata still belongs to this account and gateway.
             // Install a route only after reading the new login's selection.
             manualModels = []; manualTruncated = 0;
-            syncRawModels(); models = applyModelOptions(rawModels, modelOptions);
+            syncRawModels(); models = applyModelOptions(rawModels, modelOptions, maxContextWindow);
             backend = undefined; installedModels.clear(); adapterError = null;
           }
           publish();
@@ -844,8 +883,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // still has a locally built adapter keeps serving (manual routes are
     // independent of the catalogue, see the same-account relogin case).
     if (!backend) return plain(missingBackendCode() ?? 'ENTERPRISE_MODELS_UNAVAILABLE');
-    const model = enabledModel(request.provider, request.model);
-    if (!model) return denialFor(request.provider, request.model, { guard: true });
+    const model = dispatchableModel(request);
+    if (!model) return denialFor(request.provider, request.model, { guard: true, purpose: request.purpose });
     if (!installed(model)) return plain('ENTERPRISE_MODELS_UNAVAILABLE');
     return null;
   }
@@ -1042,6 +1081,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     call.observation = observation;
     const signal = call.signal;
     if (!inherited && call.retry && (call.retry.model !== request.model
+      || call.retry.purpose !== request.purpose
       || call.retry.sessionId !== request.sessionId || retryContextChanged(call.retry))) {
       call.close();
       yield failed(request, null, 'IAM_MODEL_CONTEXT_CHANGED', 'local');
@@ -1115,7 +1155,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         || !['ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED', 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED'].includes(code)) return;
       interruptedCalls.set(call.turnSignal, {
         observation,
-        code, model: request.model, sessionId: request.sessionId, owner: call.owner,
+        code, model: request.model, purpose: request.purpose, sessionId: request.sessionId, owner: call.owner,
         baseURL: attempt.expectedBinding.baseURL,
         deadline: call.retry?.deadline ?? (attempt.failedAtTick ?? performance.now()) + recoveryTimeoutMs,
         retries: call.retry?.retries ?? 0, retryAfterMs: attempt.retryAfterMs,
@@ -1406,7 +1446,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         manualModels = []; manualTruncated = 0;
         return;
       }
-      modelOptions = normalizeSelection(saved.models, { restoring: true, deferCompaction: true, maxContextWindow });
+      modelOptions = normalizeSelection(saved.models, { restoring: true, maxContextWindow });
       defaultModelId = typeof saved.defaultModelId === 'string' ? saved.defaultModelId : null;
       manualModels = Array.isArray(saved.manual) ? saved.manual.map((entry) => ({ ...entry })) : [];
       manualTruncated = Number.isInteger(saved.manualTruncated) ? saved.manualTruncated : 0;
@@ -1532,7 +1572,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       // selection belonging to the verified connection can seed a local route.
       const selectionSubject = await loadSelection(settings); current();
       syncRawModels();
-      const available = applyModelOptions(rawModels, modelOptions);
+      const available = applyModelOptions(rawModels, modelOptions, maxContextWindow);
       let builtLocally = false;
       if (process.env.DBG304) console.error('LOCAL', JSON.stringify({sel: selectionSubject, principal: iam.getView().principal, subject: connection.subject, backend: Boolean(backend), avail: available.map(m=>m.id), inst: [...installedModels.keys()]}));
       if (selectionSubject === iam.getView().principal && selectionSubject === connection.subject
@@ -1580,11 +1620,22 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       // without any configuration. The admin's defaultModel wins when the
       // gateway still offers it, otherwise the first catalogue entry (the
       // catalogue is sorted, so "first" is stable across refreshes).
+      const selectableInNext = id => {
+        const entry = nextRawModels.find(item => item.id === id);
+        return Boolean(entry) && entry.streaming !== false && compactionSolvableEntry(entry);
+      };
       if (!selectionSaved && nextRawModels.length > 0) {
         // Judge selectability against the catalogue this refresh just read:
         // `rawModels` still holds the previous snapshot (empty on first run).
-        const selectableIn = id => nextRawModels.find(item => item.id === id)?.streaming !== false;
-        const chosen = pickDefaultModel(nextRawModels, config.defaultModel, selectableIn);
+        // The configured auxiliary model is reserved for background tasks and must
+        // not auto-enter `modelOptions` or `defaultModelId` unless `defaultModel`
+        // explicitly names the same model id.
+        const preferredDefault = typeof config.defaultModel === 'string' ? config.defaultModel.trim() : '';
+        const chosen = pickDefaultModel(
+          nextRawModels,
+          preferredDefault,
+          id => selectableInNext(id) && (!isConfiguredAuxiliaryModel(id) || id === preferredDefault),
+        );
         if (chosen) {
           nextOptions = { [chosen]: {} };
           nextDefault = chosen;
@@ -1597,11 +1648,15 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           if (flight?.promise === task) flight.version = mine;
           current();
         }
-      } else if (!nextDefault || !callable(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
-        nextDefault = nextRawModels.find(m => callable(m))?.id ?? null;
       }
-      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow });
-      const entries = applyModelOptions(nextRawModels, nextOptions);
+      nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, maxContextWindow });
+      const entries = applyModelOptions(nextRawModels, nextOptions, maxContextWindow);
+      const callableInNext = id => Object.hasOwn(nextOptions, id)
+        && nextRawModels.find(item => item.id === id)?.streaming !== false
+        && compactionSolvableEntry(entries.find(item => item.id === id));
+      if (!nextDefault || !callableInNext(nextDefault) || !nextRawModels.some(m => m.id === nextDefault)) {
+        nextDefault = nextRawModels.find(m => callableInNext(m.id))?.id ?? null;
+      }
       if (!builtLocally || !isDeepStrictEqual(available, entries)) {
         await refreshAdapter(connection, entries, current, settings);
       }
@@ -1742,22 +1797,37 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     alignment = task;
     return task;
   }
-  // Host recovery starts a fresh visible attempt at the same step. The
-  // provider's built-in retry policy stays disabled so it cannot add retries.
-  const offRetry = host.on('agent/request-error', async ({ provider: route, signal, failure, agent }, next) => {
-    if (route !== provider) return next();
-    const retry = interruptedCalls.get(signal);
-    if (!retry || retry.code !== failure?.code || (agent && agent.session.id !== retry.sessionId)) return next();
+  // Host recovery starts a fresh visible attempt at the same step via DSH 0.4
+  // `agent/request-finish` (without `beforeResend`; `protect` & `prepareCall`
+  // re-prepare and refresh authorization on the retried stream). The provider's
+  // built-in retry policy stays disabled so it cannot add extra retries.
+  const offRetry = host.on('agent/request-finish', async (payload, next) => {
+    if (payload?.config?.provider !== provider) return next();
+    const kind = payload?.reason?.kind;
+    const signal = payload?.signal;
+    if (kind !== 'error') {
+      if (signal) interruptedCalls.delete(signal);
+      return next();
+    }
+    const retry = signal ? interruptedCalls.get(signal) : undefined;
+    const failure = payload?.reason?.failure;
+    const agent = payload?.agent;
+    if (!retry || retry.code !== failure?.code || (agent && agent.session?.id !== retry.sessionId)) return next();
     interruptedCalls.delete(signal);
+    const retryRequest = {
+      provider,
+      model: retry.model,
+      ...(retry.purpose !== undefined ? { purpose: retry.purpose } : {}),
+    };
     if (retry.retries >= streamMaxRetries || signal.aborted || disposed
-      || retryContextChanged(retry) || refusal({ provider, model: retry.model })) return;
+      || retryContextChanged(retry) || refusal(retryRequest)) return;
     const backoff = retry.retryAfterMs ?? 250 * 2 ** retry.retries + Math.floor(Math.random() * 151);
     if (backoff > 5_000 || performance.now() + backoff >= retry.deadline) return;
     const waiting = AbortSignal.any([signal, lifetime.signal]);
     try { await delay(backoff, undefined, { signal: waiting }); }
     catch (cause) { if (cause?.name === 'AbortError') return; throw cause; }
     if (waiting.aborted || performance.now() >= retry.deadline
-      || retryContextChanged(retry) || refusal({ provider, model: retry.model })) return;
+      || retryContextChanged(retry) || refusal(retryRequest)) return;
     reservedRetries.set(signal, { ...retry, retries: retry.retries + 1 });
     return { kind: 'retry' };
   }, { global: true });
@@ -1826,7 +1896,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           throw cause;
         }
         const prepare = async () => {
-          const entry = enabledModel(route, model);
+          const entry = preparableModel(route, model);
           if (!entry || !installed(entry)) return null;
           return typeof backend.prepareCall === 'function'
             ? await backend.prepareCall(route, model, signal)
@@ -1878,7 +1948,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           throw cause;
         }
         try {
-          const entry = enabledModel(route, model);
+          const entry = preparableModel(route, model);
           return entry && installed(entry) ? await backend.resolveModel(route, model, signal) : { provider: route, id: model, name: model };
         } catch (cause) {
           failed({ provider: route, model }, cause, failureCode(cause), 'unknown');
@@ -2036,6 +2106,12 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         throw new IamError('IAM_REQUEST_INVALID', '请选择目录中可用且已启用的流式模型作为默认选项。');
       }
       if (!targetEnabled) nextMap = { ...nextMap, [requestedDefault]: {} };
+      const defaultValidation = validateModelOptions({ [requestedDefault]: nextMap[requestedDefault] ?? {} }, {
+        maxContextWindow,
+        models: rawModels,
+        compactionBudget: DEFAULT_COMPACTION_BUDGET,
+      });
+      if (!defaultValidation.ok) throw new IamError('IAM_REQUEST_INVALID', defaultValidation.message);
       if (nextOptions === undefined) defaultSource = target.source === 'manual' ? 'manual' : 'gateway';
     }
     // Nothing is known about this person's models — no catalogue entry and no
@@ -2063,8 +2139,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const merged = defaultSource ? selection : undefined;
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
-    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, deferCompaction: true, maxContextWindow }) : nextMap;
-    const nextModels = applyModelOptions(nextRawModels, savedOptions);
+    const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, maxContextWindow }) : nextMap;
+    const nextModels = applyModelOptions(nextRawModels, savedOptions, maxContextWindow);
     let install;
     if (nextRawModels.length > 0) {
       try {
@@ -2164,7 +2240,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
 
     const { persisted } = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: nextManual });
     if (stale()) throw error('IAM_MODEL_CONTEXT_CHANGED');
-    const nextModels = applyModelOptions(nextRawModels, nextOptions);
+    const nextModels = applyModelOptions(nextRawModels, nextOptions, maxContextWindow);
     let install;
     let rebuildError = null;
     try {
@@ -2267,8 +2343,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           ...(compliance === undefined ? {} : { compliance }),
           // A listed model is not necessarily callable; only enabled ones are.
           // Same rule as the native picker and the save path: a model that cannot
-          // stream is listed but never enabled or shown as the default.
-          enabled: enabled(id) && streamable(id),
+          // stream or fails 0.4 compaction solvability is never enabled or default.
+          enabled: callable(id),
           isDefault: defaultModelId === id && callable(id),
         })),
         modelOptions: { ...modelOptions }

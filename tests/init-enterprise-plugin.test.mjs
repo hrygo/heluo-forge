@@ -941,7 +941,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec', 'startup-cli']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
-  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
+  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'restore-dsh-state', 'network-zone']);
   for (const capability of flags) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
@@ -949,7 +949,9 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
         ? [...base, '--engineering', '/eng']
         : capability === 'network-zone'
           ? [...base, '--network-zone', 'office']
-          : [...base, `--${capability}`];
+          : capability === 'restore-dsh-state'
+            ? ['--restore-dsh-state', '/snap', '--profile', 'heluo-desktop', '--maintenance']
+            : [...base, `--${capability}`];
     assert.ok(parseArgs(argv) !== undefined, `${capability}必须是安装器真实接受的参数`);
   }
 });
@@ -2380,7 +2382,7 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {}, registryConfig = { registry: 'https://corp.example/npm/', '@corp:registry': 'https://corp.example/scoped/' }, autoCompanionRegistry } = {}) {
+function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEFAULT_HOST_VERSION, hostVersionResult, pnpmVersion = pinnedPnpm, pnpmResult, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {}, beforeRemove = () => {}, registryConfig = { registry: 'https://corp.example/npm/', '@corp:registry': 'https://corp.example/scoped/' }, autoCompanionRegistry } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
@@ -2447,7 +2449,7 @@ function foundationFixture(t, { profileName = 'heluo-desktop', hostVersion = DEF
       const version = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')).version : '1.0.0';
       return { code: 0, stdout: `${version}\n`, stderr: '' };
     }
-    if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
+    if (args[0] === '--version') return hostVersionResult ?? { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return pnpmResult ?? { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
       if (args[3] === 'config' && args[4] === 'list' && args[5] === '--json') {
@@ -5428,6 +5430,32 @@ test('Discovery 预取：在写包期间并行发出且只请求一次；演练�
   assert.equal(pending.code, 0, JSON.stringify(pending.result));
   assert.equal(pending.result.clientSecret, 'pending-discovery');
   assert.equal(deferredFetches, 1);
+});
+
+test('embedded upgrade-state gate failures keep their marker instead of becoming HOST_VERSION_UNVERIFIED', async (t) => {
+  const fx = foundationFixture(t, {
+    hostVersionResult: {
+      code: 1,
+      stdout: '',
+      stderr: 'UPGRADE_STATE_FAILED UPGRADE_STATE_SNAPSHOT_NO_SPACE: insufficient disk space for upgrade state snapshot\n',
+    },
+  });
+  const outcome = await fx.run(writeFoundationRelease(fx.root));
+  assert.equal(outcome.code, 1);
+  assert.equal(outcome.result.error?.code, 'UPGRADE_STATE_FAILED');
+  assert.equal(outcome.result.error?.reason, 'upgrade_state_snapshot_no_space');
+  assert.match(outcome.result.error?.message ?? '', /数据尚未迁移/u);
+
+  const legacy = foundationFixture(t, {
+    hostVersionResult: { code: 1, stdout: '', stderr: 'UPGRADE_STATE_FAILED EACCES: EACCES: permission denied, lstat\n' },
+  });
+  const legacyOutcome = await legacy.run(writeFoundationRelease(legacy.root));
+  assert.equal(legacyOutcome.result.error?.code, 'UPGRADE_STATE_FAILED');
+  assert.equal(legacyOutcome.result.error?.reason, 'upgrade_state_failed');
+
+  const mismatch = foundationFixture(t, { hostVersionResult: { code: 1, stdout: '', stderr: 'not found\n' } });
+  const mismatchOutcome = await mismatch.run(writeFoundationRelease(mismatch.root));
+  assert.equal(mismatchOutcome.result.error?.code, 'HOST_VERSION_UNVERIFIED');
 });
 
 test('paired verification preserves an early nonzero exit without exposing the configuration', async (t) => {
@@ -8612,3 +8640,421 @@ test('ABS-01/ABS-02: legacy dsh-mail / dsh-coremail conflicts are detected, disa
   assert.equal(existsSync(noCordis.cordisPath), false, 'missing cordis.yml must never be created');
   assert.equal(profileOf(fxNoCordis).dsh.profile.bundles.includes('dsh-coremail'), false);
 });
+
+test('--restore-dsh-state：USAGE/CAPABILITIES 声明、--maintenance 门禁、v3 旁路备份恢复与失败回执', async (t) => {
+  assert.ok(CAPABILITIES.includes('restore-dsh-state'));
+  assert.ok(USAGE.includes('--restore-dsh-state'));
+  assert.throws(
+    () => parseArgs(['--restore-dsh-state', '/snap', '--profile', 'heluo-desktop']),
+    { code: 'MAINTENANCE_REQUIRED' },
+  );
+  assert.throws(
+    () => parseArgs(['--restore-dsh-state', '/snap', '--profile', 'web', '--maintenance']),
+    { code: 'PROFILE_INVALID' },
+  );
+  assert.throws(
+    () => parseArgs(['--restore-dsh-state', '/snap', '--profile', 'heluo-desktop', '--maintenance', '--release', '/r']),
+    { code: 'BAD_ARGUMENT' },
+  );
+
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const wsV2 = `${JSON.stringify({ unit: { name: 'workspace', version: 2 }, records: { w: 'v2' } }, null, 2)}\n`;
+  const wsBytes = Buffer.byteLength(wsV2);
+  const wsSha = createHash('sha256').update(wsV2).digest('hex');
+  const stateVersions = { workspace: 2, schedule: null };
+  const files = [
+    { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: wsBytes, sha256: wsSha },
+    { unit: 'schedule', relativePath: 'storages/schedule.json', present: false, bytes: 0, sha256: null },
+  ];
+  const sourceDigest = createHash('sha256').update(JSON.stringify({
+    stateVersions,
+    files: files.map(({ unit, present, bytes, sha256 }) => ({ unit, present, bytes, sha256 })),
+  })).digest('hex');
+  const snapDir = join(dshHome, 'enterprise-archives', 'dsh-state', `snap-20261230T080000000Z-${sourceDigest.slice(0, 12)}`);
+  mkdirSync(join(snapDir, 'storages'), { recursive: true });
+  writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+  writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify({
+    schema: 'heluo-dsh-state-backup/1',
+    createdAt: '2026-12-30T08:00:00.000Z',
+    source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+    target: { dshVersion: DEFAULT_HOST_VERSION },
+    sourceDigest,
+    files,
+  }, null, 2)}\n`);
+
+  // Active v3 workspace.json + v3 schedule.json created after upgrade.
+  const wsV3 = JSON.stringify({ unit: { name: 'workspace', version: 3 }, records: { w: 'v3' } });
+  const scV3 = JSON.stringify({ unit: { name: 'schedule', version: 3 }, records: { s: 'v3' } });
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+  writeFileSync(join(storagesDir, 'schedule.json'), scV3);
+
+  // Missing --maintenance returns structured MAINTENANCE_REQUIRED error.
+  const noMaint = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+  });
+  assert.equal(noMaint.code, 1);
+  assert.equal(noMaint.result.error.code, 'MAINTENANCE_REQUIRED');
+
+  // Version mismatch returns DSH_STATE_VERSION_MISMATCH without touching active files.
+  const mismatch = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    hostVersion: '9.9.9-other',
+  });
+  assert.equal(mismatch.code, 1);
+  assert.equal(mismatch.result.error.code, 'DSH_STATE_VERSION_MISMATCH');
+  assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV3);
+
+  // Valid restore moves v3 files into restore-before-* and restores v2 workspace while clearing absent schedule.
+  const restored = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+  });
+  assert.equal(restored.code, 0, JSON.stringify(restored.result));
+  assert.equal(restored.result.status, 'dsh-state-restored');
+  assert.equal(restored.result.snapshot, snapDir);
+  assert.deepEqual(restored.result.restored, ['storages/workspace.json']);
+  assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV2);
+  assert.equal(existsSync(join(storagesDir, 'schedule.json')), false);
+  assert.equal(readFileSync(join(restored.result.backup, 'storages', 'workspace.json'), 'utf8'), wsV3);
+  assert.equal(readFileSync(join(restored.result.backup, 'storages', 'schedule.json'), 'utf8'), scV3);
+
+  // Mid-restore failure preserves restore-before-* backup + receipt and leaves no half-written temp files.
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+  const failedMidway = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    onRestoreStep: (step) => {
+      if (step === 'after-move-aside') throw Object.assign(new Error('disk error'), { code: 'EIO' });
+    },
+  });
+  assert.equal(failedMidway.code, 1);
+  assert.equal(failedMidway.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+  assert.ok(typeof failedMidway.result.backup === 'string' && existsSync(failedMidway.result.backup));
+  assert.equal(failedMidway.result.error.next, '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。');
+  // The moved-aside originals are returned to the active directory on failure.
+  assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV3);
+  assert.equal(existsSync(join(failedMidway.result.backup, 'storages', 'workspace.json')), false);
+  const receipt = JSON.parse(readFileSync(join(failedMidway.result.backup, 'restore-receipt.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.deepEqual(receipt.movedAside, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rolledBack, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rollbackFailures, []);
+  assert.equal(receipt.error, 'EIO');
+  assert.equal(readdirSync(storagesDir).some((name) => name.startsWith('.tmp-restore-')), false);
+
+  // Dangling symlink DSH_HOME fails closed with DSH_STATE_RESTORE_FAILED.
+  const danglingHome = join(root, 'dangling-dsh-home');
+  symlinkSync(join(root, 'missing-target'), danglingHome);
+  const danglingRestore = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: danglingHome },
+    home: root,
+  });
+  assert.equal(danglingRestore.code, 1);
+  assert.equal(danglingRestore.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+});
+
+test('--restore-dsh-state：恢复第二个文件失败时把已恢复文件回滚为恢复前活动状态并留下回执', async (t) => {
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const makeDoc = (unit, version, label) => `${JSON.stringify({ unit: { name: unit, version }, records: { v: label } }, null, 2)}\n`;
+  const wsV2 = makeDoc('workspace', 2, 'w2');
+  const scV2 = makeDoc('schedule', 2, 's2');
+  const wsV3 = makeDoc('workspace', 3, 'w3');
+  const scV3 = makeDoc('schedule', 3, 's3');
+  const stateVersions = { workspace: 2, schedule: 2 };
+  const files = [
+    { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: Buffer.byteLength(wsV2), sha256: createHash('sha256').update(wsV2).digest('hex') },
+    { unit: 'schedule', relativePath: 'storages/schedule.json', present: true, bytes: Buffer.byteLength(scV2), sha256: createHash('sha256').update(scV2).digest('hex') },
+  ];
+  const sourceDigest = createHash('sha256').update(JSON.stringify({
+    stateVersions,
+    files: files.map(({ unit, present, bytes, sha256 }) => ({ unit, present, bytes, sha256 })),
+  })).digest('hex');
+  const snapDir = join(dshHome, 'enterprise-archives', 'dsh-state', `snap-20261230T090000000Z-${sourceDigest.slice(0, 12)}`);
+  mkdirSync(join(snapDir, 'storages'), { recursive: true });
+  writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+  writeFileSync(join(snapDir, 'storages', 'schedule.json'), scV2);
+  writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify({
+    schema: 'heluo-dsh-state-backup/1',
+    createdAt: '2026-12-30T09:00:00.000Z',
+    source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+    target: { dshVersion: DEFAULT_HOST_VERSION },
+    sourceDigest,
+    files,
+  }, null, 2)}\n`);
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+  writeFileSync(join(storagesDir, 'schedule.json'), scV3);
+
+  const failed = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    onRestoreStep: (step, context) => {
+      if (step === 'after-restore-file' && context.relativePath === 'storages/schedule.json') {
+        throw Object.assign(new Error('disk error'), { code: 'EIO' });
+      }
+    },
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+  assert.equal(failed.result.error.next, '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。');
+  assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV3);
+  assert.equal(readFileSync(join(storagesDir, 'schedule.json'), 'utf8'), scV3);
+  assert.deepEqual(readdirSync(storagesDir).sort(), ['schedule.json', 'workspace.json']);
+  assert.deepEqual(readdirSync(join(failed.result.backup, 'storages')).filter((name) => !name.startsWith('.')), []);
+  const receipt = JSON.parse(readFileSync(join(failed.result.backup, 'restore-receipt.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.deepEqual(receipt.movedAside.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+  assert.deepEqual(receipt.restored.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+  assert.deepEqual(receipt.rolledBack.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+  assert.deepEqual(receipt.rollbackFailures, []);
+  assert.equal(receipt.error, 'EIO');
+});
+
+test('--restore-dsh-state：失败回滚同时删除恢复前不存在的已恢复文件', async (t) => {
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const makeDoc = (unit, version, label) => `${JSON.stringify({ unit: { name: unit, version }, records: { v: label } }, null, 2)}\n`;
+  const wsV2 = makeDoc('workspace', 2, 'w2');
+  const scV2 = makeDoc('schedule', 2, 's2');
+  const wsV3 = makeDoc('workspace', 3, 'w3');
+  const stateVersions = { workspace: 2, schedule: 2 };
+  const files = [
+    { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: Buffer.byteLength(wsV2), sha256: createHash('sha256').update(wsV2).digest('hex') },
+    { unit: 'schedule', relativePath: 'storages/schedule.json', present: true, bytes: Buffer.byteLength(scV2), sha256: createHash('sha256').update(scV2).digest('hex') },
+  ];
+  const sourceDigest = createHash('sha256').update(JSON.stringify({
+    stateVersions,
+    files: files.map(({ unit, present, bytes, sha256 }) => ({ unit, present, bytes, sha256 })),
+  })).digest('hex');
+  const snapDir = join(dshHome, 'enterprise-archives', 'dsh-state', `snap-20261230T100000000Z-${sourceDigest.slice(0, 12)}`);
+  mkdirSync(join(snapDir, 'storages'), { recursive: true });
+  writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+  writeFileSync(join(snapDir, 'storages', 'schedule.json'), scV2);
+  writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify({
+    schema: 'heluo-dsh-state-backup/1',
+    createdAt: '2026-12-30T10:00:00.000Z',
+    source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+    target: { dshVersion: DEFAULT_HOST_VERSION },
+    sourceDigest,
+    files,
+  }, null, 2)}\n`);
+  // Only workspace.json exists before the restore; schedule.json is absent.
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+
+  const failed = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    onRestoreStep: (step, context) => {
+      if (step === 'after-restore-file' && context.relativePath === 'storages/schedule.json') {
+        throw Object.assign(new Error('disk error'), { code: 'EIO' });
+      }
+    },
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+  assert.equal(failed.result.error.next, '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。');
+  assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV3);
+  assert.equal(existsSync(join(storagesDir, 'schedule.json')), false);
+  assert.deepEqual(readdirSync(storagesDir), ['workspace.json']);
+  const receipt = JSON.parse(readFileSync(join(failed.result.backup, 'restore-receipt.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.deepEqual(receipt.movedAside, ['storages/workspace.json']);
+  assert.deepEqual(receipt.restored, ['storages/workspace.json', 'storages/schedule.json']);
+  assert.deepEqual(receipt.rolledBack.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+  assert.deepEqual(receipt.rollbackFailures, []);
+});
+
+test('--restore-dsh-state：恢复前没有活动文件时失败也会删除已恢复文件并记录回执', async (t) => {
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const makeDoc = (unit, version, label) => `${JSON.stringify({ unit: { name: unit, version }, records: { v: label } }, null, 2)}\n`;
+  const wsV2 = makeDoc('workspace', 2, 'w2');
+  const scV2 = makeDoc('schedule', 2, 's2');
+  const stateVersions = { workspace: 2, schedule: 2 };
+  const files = [
+    { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: Buffer.byteLength(wsV2), sha256: createHash('sha256').update(wsV2).digest('hex') },
+    { unit: 'schedule', relativePath: 'storages/schedule.json', present: true, bytes: Buffer.byteLength(scV2), sha256: createHash('sha256').update(scV2).digest('hex') },
+  ];
+  const sourceDigest = createHash('sha256').update(JSON.stringify({
+    stateVersions,
+    files: files.map(({ unit, present, bytes, sha256 }) => ({ unit, present, bytes, sha256 })),
+  })).digest('hex');
+  const snapDir = join(dshHome, 'enterprise-archives', 'dsh-state', `snap-20261230T110000000Z-${sourceDigest.slice(0, 12)}`);
+  mkdirSync(join(snapDir, 'storages'), { recursive: true });
+  writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+  writeFileSync(join(snapDir, 'storages', 'schedule.json'), scV2);
+  writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify({
+    schema: 'heluo-dsh-state-backup/1',
+    createdAt: '2026-12-30T11:00:00.000Z',
+    source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+    target: { dshVersion: DEFAULT_HOST_VERSION },
+    sourceDigest,
+    files,
+  }, null, 2)}\n`);
+  // Both active files are absent before the restore, so movedAside stays empty.
+  rmSync(storagesDir, { recursive: true, force: true });
+
+  const failed = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    onRestoreStep: (step, context) => {
+      if (step === 'after-restore-file' && context.relativePath === 'storages/workspace.json') {
+        throw Object.assign(new Error('disk error'), { code: 'EIO' });
+      }
+    },
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+  assert.equal(failed.result.error.next, '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。');
+  assert.equal(existsSync(join(storagesDir, 'workspace.json')), false);
+  assert.equal(existsSync(join(storagesDir, 'schedule.json')), false);
+  assert.deepEqual(readdirSync(storagesDir), []);
+  const receipt = JSON.parse(readFileSync(join(failed.result.backup, 'restore-receipt.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.deepEqual(receipt.movedAside, []);
+  assert.deepEqual(receipt.restored, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rolledBack, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rollbackFailures, []);
+  assert.equal(receipt.error, 'EIO');
+});
+
+test('--restore-dsh-state：快照校验拒绝摘要篡改、路径越界、符号链接、absent 不一致与不可读文件', async (t) => {
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const wsV2 = `${JSON.stringify({ unit: { name: 'workspace', version: 2 }, records: { w: 'v2' } }, null, 2)}\n`;
+  const scV2 = `${JSON.stringify({ unit: { name: 'schedule', version: 2 }, records: { s: 'v2' } }, null, 2)}\n`;
+  const wsV3 = JSON.stringify({ unit: { name: 'workspace', version: 3 }, records: { w: 'v3' } });
+  const scV3 = JSON.stringify({ unit: { name: 'schedule', version: 3 }, records: { s: 'v3' } });
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+  writeFileSync(join(storagesDir, 'schedule.json'), scV3);
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const digest = (stateVersions, files) => sha(JSON.stringify({
+    stateVersions: { workspace: stateVersions.workspace, schedule: stateVersions.schedule },
+    files: files.map(({ unit, present, bytes, sha256 }) => ({
+      unit, present, bytes: present ? bytes : 0, sha256: present ? sha256 : null,
+    })),
+  }));
+  const makeSnapshot = (name) => {
+    const snapDir = join(root, name);
+    mkdirSync(join(snapDir, 'storages'), { recursive: true });
+    writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+    const stateVersions = { workspace: 2, schedule: null };
+    const files = [
+      { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: Buffer.byteLength(wsV2), sha256: sha(wsV2) },
+      { unit: 'schedule', relativePath: 'storages/schedule.json', present: false, bytes: 0, sha256: null },
+    ];
+    const manifest = {
+      schema: 'heluo-dsh-state-backup/1',
+      createdAt: '2026-12-30T10:00:00.000Z',
+      source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+      target: { dshVersion: DEFAULT_HOST_VERSION },
+      sourceDigest: digest(stateVersions, files),
+      files,
+    };
+    writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    return { snapDir, manifest, files, stateVersions };
+  };
+  const verify = (snapDir) => runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+  });
+  const assertRejected = async (snapDir, label) => {
+    const outcome = await verify(snapDir);
+    assert.equal(outcome.code, 1, `${label}: restore must be refused`);
+    assert.equal(outcome.result.error.code, 'DSH_STATE_SNAPSHOT_INVALID', `${label}: ${JSON.stringify(outcome.result.error)}`);
+    assert.equal(readFileSync(join(storagesDir, 'workspace.json'), 'utf8'), wsV3, `${label}: active workspace untouched`);
+    assert.equal(readFileSync(join(storagesDir, 'schedule.json'), 'utf8'), scV3, `${label}: active schedule untouched`);
+  };
+
+  // Sanity: the unmodified snapshot passes validation (control for the negative cases below).
+  const valid = makeSnapshot('valid-control');
+  const accepted = await verify(valid.snapDir);
+  assert.equal(accepted.code, 0, JSON.stringify(accepted.result.error));
+  // Restore the pre-restore active documents so the negative cases can assert they stay untouched.
+  writeFileSync(join(storagesDir, 'workspace.json'), wsV3);
+  writeFileSync(join(storagesDir, 'schedule.json'), scV3);
+
+  // 1. File size / digest tampering after the manifest was written.
+  const tampered = makeSnapshot('tampered-sha');
+  writeFileSync(join(tampered.snapDir, 'storages', 'workspace.json'), `${wsV2} `);
+  await assertRejected(tampered.snapDir, 'tampered sha');
+
+  // 2. A manifest path that escapes the snapshot directory.
+  const traversal = makeSnapshot('traversal');
+  traversal.files[0].relativePath = '../outside-workspace.json';
+  traversal.manifest.sourceDigest = digest(traversal.stateVersions, traversal.files);
+  writeFileSync(join(traversal.snapDir, 'manifest.json'), `${JSON.stringify(traversal.manifest, null, 2)}\n`);
+  await assertRejected(traversal.snapDir, 'path traversal');
+
+  // 3. Snapshot payload replaced by a symlink to a valid external file.
+  const symlinked = makeSnapshot('symlinked');
+  const external = join(root, 'external-workspace.json');
+  writeFileSync(external, wsV2);
+  rmSync(join(symlinked.snapDir, 'storages', 'workspace.json'));
+  symlinkSync(external, join(symlinked.snapDir, 'storages', 'workspace.json'));
+  await assertRejected(symlinked.snapDir, 'symlink snapshot file');
+
+  // 4. Manifest declares a unit absent while the snapshot actually contains it.
+  const absentMismatch = makeSnapshot('absent-mismatch');
+  writeFileSync(join(absentMismatch.snapDir, 'storages', 'schedule.json'), scV2);
+  await assertRejected(absentMismatch.snapDir, 'absent mismatch');
+
+  // 5. Manifest declares a present unit the snapshot is missing.
+  const missingPresent = makeSnapshot('missing-present');
+  rmSync(join(missingPresent.snapDir, 'storages', 'workspace.json'));
+  await assertRejected(missingPresent.snapDir, 'missing present file');
+
+  // 6. Present payload with matching digest but invalid JSON/unit metadata.
+  const badJson = makeSnapshot('bad-json');
+  const badJsonContent = `${JSON.stringify({ unit: { name: 'workspace', version: 9 }, records: {} })}\n`;
+  writeFileSync(join(badJson.snapDir, 'storages', 'workspace.json'), badJsonContent);
+  badJson.files[0].bytes = Buffer.byteLength(badJsonContent);
+  badJson.files[0].sha256 = sha(badJsonContent);
+  badJson.manifest.sourceDigest = digest(badJson.stateVersions, badJson.files);
+  writeFileSync(join(badJson.snapDir, 'manifest.json'), `${JSON.stringify(badJson.manifest, null, 2)}\n`);
+  await assertRejected(badJson.snapDir, 'unit version mismatch');
+
+  // 7. Unreadable snapshot file and unreadable manifest directory are classified, not raw exceptions.
+  const canChmod = process.platform !== 'win32' && (typeof process.geteuid !== 'function' || process.geteuid() !== 0);
+  if (canChmod) {
+    const unreadableFile = makeSnapshot('unreadable-file');
+    const filePath = join(unreadableFile.snapDir, 'storages', 'workspace.json');
+    chmodSync(filePath, 0o000);
+    try {
+      await assertRejected(unreadableFile.snapDir, 'unreadable snapshot file');
+    } finally {
+      chmodSync(filePath, 0o600);
+    }
+    const unreadableDir = makeSnapshot('unreadable-dir');
+    const dirPath = join(unreadableDir.snapDir, 'storages');
+    chmodSync(dirPath, 0o000);
+    try {
+      await assertRejected(unreadableDir.snapDir, 'unreadable snapshot directory');
+    } finally {
+      chmodSync(dirPath, 0o700);
+    }
+  }
+});
+

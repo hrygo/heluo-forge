@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const pkgDir = fileURLToPath(new URL('..', import.meta.url));
+const baselineDsh = readFileSync(resolve(pkgDir, '..', '..', '.dsh-version'), 'utf8').trim();
 const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
 const localeZh = JSON.parse(readFileSync(join(pkgDir, 'locale', 'zh.json'), 'utf8'));
 const localeEn = JSON.parse(readFileSync(join(pkgDir, 'locale', 'en.json'), 'utf8'));
@@ -16,7 +17,7 @@ function checkManifest(pkg) {
   assert.equal(pkg.private, true);
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.license, 'UNLICENSED');
-  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.2');
+  assert.equal(pkg.engines.dsh, `>=${baselineDsh}`);
   assert.equal(pkg.main, './src/index.mjs');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.deepEqual(pkg.scripts, { test: 'node --test' });

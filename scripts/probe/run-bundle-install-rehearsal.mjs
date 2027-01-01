@@ -185,8 +185,8 @@ async function bootInstalledWebComposition(tarball) {
       }, 100);
       closed.then(() => { clearInterval(poll); settle(); });
     });
-    // 宿主升级会换掉 Connection 的鉴权接口（旧版宿主的 requestRejection → 新版宿主的
-    // connection.authentication）。守卫若仍读旧接口，登录视图会永远 503，而启动
+    // 宿主 0.4 升级将关联服务键改为冒号（connection.authentication →
+    // connection:authentication）。守卫若仍读旧接口，登录视图会永远 503，而启动
     // 公告与行激活都看不出异常。用真实浏览器同一路径取证：带会话 Cookie 取视图
     // 必须 200 且返回结构化的 state，不带凭据必须 401。
     const url = output.match(/dsh web: (http:\/\/\S+)/u)?.[1];
@@ -270,7 +270,7 @@ async function probeCompactionDefaults(host, profileRows) {
     return { ...preset, config: { ...preset.config, plugins: [compaction] } };
   });
 
-  async function readBudgets(overrides = {}) {
+  async function readBudgets(overrides = {}, { compactionConfig } = {}) {
     const ctx = new Context();
     try {
       const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh/package.json')).href;
@@ -278,7 +278,20 @@ async function probeCompactionDefaults(host, profileRows) {
       ctx.loader.builtins.group = Group;
       for (const name of ['llm', 'tokenMeter', 'sessions', 'agents', 'forgeEnterpriseBase']) ctx.provide(name, {});
       ctx.provide('sessionProjections', { register: () => ({}) });
-      const rows = structuredClone([...startup, ...compactionPresets, { ...budgetRow, name: budgetUrl, ...overrides }]);
+      // This isolated probe provides forgeEnterpriseBase immediately, so the budget hook
+      // must load before compaction instead of relying on the production base's wait barrier.
+      const rows = structuredClone([{ ...budgetRow, name: budgetUrl, ...overrides }, ...startup, ...compactionPresets]);
+      if (compactionConfig !== undefined) {
+        const patchCompactionConfig = (entries) => {
+          for (const row of entries) {
+            if (!row || typeof row !== 'object') continue;
+            if (row.name === compactionName) row.config = { ...row.config, ...structuredClone(compactionConfig) };
+            if (row.group && Array.isArray(row.config)) patchCompactionConfig(row.config);
+            if (Array.isArray(row.config?.plugins)) patchCompactionConfig(row.config.plugins);
+          }
+        };
+        patchCompactionConfig(rows);
+      }
       await ctx.loader.root.update(rows);
       await ctx.loader.await();
       if (Object.keys(overrides).length === 0) {
@@ -290,10 +303,18 @@ async function probeCompactionDefaults(host, profileRows) {
         const after = entry?.fiber?.runtime?.fibers?.length ?? 0;
         record('installed-compaction-defaults-mount-once', before === 1 && after === 1, { profile, before, after });
       }
-      const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens] : null;
+      const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens, engine.config.minSummaryTokens] : null;
+      const policyTarget = { provider: 'corp-gateway', model: 'small-headroom' };
+      const readPolicy = engine => engine?.config.modelPolicies
+        ?.find(policy => policy.provider === policyTarget.provider && policy.model === policyTarget.model);
       const budgets = new Map();
-      if (rootCompaction) budgets.set('root', read(ctx.get('compaction')));
-      if (!registry) return budgets;
+      const policies = new Map();
+      if (rootCompaction) {
+        const engine = ctx.get('compaction');
+        budgets.set('root', read(engine));
+        policies.set('root', readPolicy(engine));
+      }
+      if (!registry) return { budgets, policies };
       const presets = ctx.get('agentPresets');
       if (!presets) throw new Error(`installed ${profile} preset registry did not start`);
       // 由真实注册表挂载预设组（不再自行实例化压缩引擎），这样读到的是预设中实际生效的
@@ -303,29 +324,191 @@ async function probeCompactionDefaults(host, profileRows) {
         try {
           scope = createScope(ctx, {});
           await presets.mount(scope.ctx, id);
-          budgets.set(`preset/${id}`, read(presets.serviceFor({ ctx: scope.ctx }, 'compaction')));
+          const engine = presets.serviceFor({ ctx: scope.ctx }, 'compaction');
+          budgets.set(`preset/${id}`, read(engine));
+          policies.set(`preset/${id}`, readPolicy(engine));
         } finally {
           await scope?.dispose();
         }
       }
-      return budgets;
+      return { budgets, policies };
     } finally {
       await ctx.fiber.dispose();
     }
   }
 
-  const enabledBudgets = await readBudgets();
-  const disabledBudgets = await readBudgets({ disabled: true });
-  const invalidBudgets = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
+  record('installed-compaction-defaults-only-sets-summary-max-tokens',
+    Object.keys(budgetRow.config ?? {}).length === 1 && budgetRow.config?.maxTokens === 12_000 && budgetRow.config?.minSummaryTokens === undefined,
+    { config: budgetRow.config });
+  const { budgets: enabledBudgets } = await readBudgets();
+  const { budgets: disabledBudgets } = await readBudgets({ disabled: true });
+  const { budgets: invalidBudgets } = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
+  const { budgets: policyBudgets, policies } = await readBudgets({}, {
+    compactionConfig: {
+      modelPolicies: [{ provider: 'corp-gateway', model: 'small-headroom', headroomTokens: 12_000 }],
+    },
+  });
   for (const [id, enabled] of enabledBudgets) {
     const disabled = disabledBudgets.get(id);
     const invalid = invalidBudgets.get(id);
     record(`installed-compaction-defaults-can-be-disabled/${id}`,
-      enabled?.[0] === 32_000 && enabled[1] === 12_000 && disabled?.[0] === 65_536 && disabled[1] === 65_536,
+      enabled?.[0] === 32_768 && enabled[1] === 12_000 && enabled[2] === 12_000
+        && disabled?.[0] === 32_768 && disabled[1] === 65_536 && disabled[2] === 16_384,
       { profile, enabled, disabled });
     record(`installed-invalid-compaction-defaults-leave-the-host-budget/${id}`,
-      invalid?.[0] === 65_536 && invalid[1] === 65_536, { profile, invalid });
+      invalid?.[0] === 32_768 && invalid[1] === 65_536 && invalid[2] === 16_384, { profile, invalid });
   }
+  for (const id of enabledBudgets.keys()) {
+    const policy = policies.get(id);
+    const budget = policyBudgets.get(id);
+    record(`installed-compaction-policy-auto-derives-min-summary/${id}`,
+      budget?.[0] === 32_768 && budget[1] === 12_000 && budget[2] === 12_000
+        && policy?.headroomTokens === 12_000 && (policy.maxTokens ?? budget[1]) === 12_000
+        && policy.minSummaryTokens === 9_000,
+      { profile, budget, policy });
+  }
+}
+
+async function probeCuaAndAuxiliaryComposition(host, baselineRows, patchedById) {
+  const defaultsRow = patchedById.get('heluo-compaction-defaults');
+  const uiCuaRow = patchedById.get('ui-cua');
+  const requireEnterprise = createRequire(join(enterpriseDir, 'package.json'));
+  const defaultsUrl = defaultsRow ? pathToFileURL(requireEnterprise.resolve(defaultsRow.name)).href : null;
+  const { waitForCompactionDefaults } = await import(pathToFileURL(join(enterpriseDir, 'src', 'index.mjs')).href);
+  const load = name => import(pathToFileURL(host.resolve(name)).href);
+  const [{ Context }, { default: Loader }] = await Promise.all([load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader')]);
+  const probeDir = join(dir, 'cua-probe-plugins');
+  mkdirSync(probeDir, { recursive: true });
+  const observedPath = join(probeDir, 'observed.mjs');
+  writeFileSync(observedPath, 'export const observed = {};\n');
+  // Real plugin Config schemas (including dsh-cua's enabled default true) must run in
+  // validation; schema-less stubs bypassed the default-override bug this probe guards.
+  let cuaRequire = host;
+  try {
+    const hostRequire = createRequire(host.resolve('@deepseek-ai/dsh/package.json'));
+    cuaRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-web-app/package.json'));
+  } catch {
+    cuaRequire = host;
+  }
+  const resolveRealCua = (name) => {
+    try { return cuaRequire.resolve(name); } catch { return null; }
+  };
+  const cuaModule = resolveRealCua('@deepseek-ai/dsh-cua');
+  const nativeModules = [
+    ['macProvider', '@deepseek-ai/dsh-cua-macos'],
+    ['winProvider', '@deepseek-ai/dsh-cua-windows'],
+  ].map(([key, name]) => ({ key, name, modulePath: resolveRealCua(name) }))
+    .filter(({ modulePath }) => modulePath !== null);
+  // Loader resolves entry `name` from its config project scope; expose same-named
+  // wrapper packages there so entries keep the production names matched by the hooks
+  // while Config is the real upstream schema and apply() observes validated config.
+  const projectDir = join(probeDir, 'project');
+  mkdirSync(join(projectDir, 'node_modules'), { recursive: true });
+  writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ name: 'cua-probe-project', private: true, type: 'module' }));
+  const installSchemaWrapper = (name, realModule) => {
+    const pkgDir = join(projectDir, 'node_modules', ...name.split('/'));
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name, version: '0.0.0', type: 'module', main: 'index.mjs' }));
+    writeFileSync(join(pkgDir, 'index.mjs'), [
+      `import * as real from ${JSON.stringify(pathToFileURL(realModule).href)};`,
+      `import { observed } from ${JSON.stringify(pathToFileURL(observedPath).href)};`,
+      `export const name = ${JSON.stringify(name)};`,
+      `export const Config = real.Config;`,
+      `export function apply(ctx, cfg) { observed[ctx.fiber.entry.options.id] = cfg; }`,
+      '',
+    ].join('\n'));
+  };
+  if (cuaModule !== null) installSchemaWrapper('@deepseek-ai/dsh-cua', cuaModule);
+  for (const { name, modulePath } of nativeModules) installSchemaWrapper(name, modulePath);
+  const ctx = new Context();
+  let observed = {};
+  const loadErrors = [];
+  try {
+    if (cuaModule !== null && defaultsRow !== undefined) {
+      const entries = [
+        { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' },
+        { id: 'ui-cua-explicit-true', name: '@deepseek-ai/dsh-cua', config: { enabled: true } },
+      ];
+      for (const { key, name } of nativeModules) {
+        entries.push({ id: `cua-${key}`, name });
+        entries.push({ id: `cua-${key}-explicit-false`, name, config: { blockSystemInput: false } });
+      }
+      entries.push({ ...defaultsRow, name: defaultsUrl });
+      await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(projectDir, 'package.json')).href }).await();
+      await ctx.loader.root.update(entries);
+      await waitForCompactionDefaults(ctx);
+      // The defaults row installed both internal/config hooks before its fiber resolved.
+      // Neither CUA entry was initialized earlier, so their validated apply() runs only now.
+      for (const entry of ctx.loader.entries()) {
+        if (entry.options?.id === defaultsRow?.id) continue;
+        try {
+          if (!entry.fiber) await entry.init();
+        } catch (error) {
+          loadErrors.push({ id: entry.options?.id, message: error?.message ?? String(error) });
+        }
+      }
+      observed = (await import(pathToFileURL(observedPath).href)).observed;
+      const expected = ['ui-cua', 'ui-cua-explicit-true', ...nativeModules.flatMap(({ key }) => [`cua-${key}`, `cua-${key}-explicit-false`])];
+      for (let attempt = 0; attempt < 300 && !expected.every((id) => observed[id] !== undefined); attempt++) {
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+      }
+    }
+  } finally {
+    await ctx.fiber.dispose();
+  }
+  const readConfigValue = (value) => (
+    value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+  );
+  const summarizeConfig = (cfg) => (
+    cfg === null || typeof cfg !== 'object'
+      ? null
+      : Object.fromEntries(Object.entries(cfg).map(([key, value]) => [key, readConfigValue(value)]))
+  );
+  const uiCuaPatchClean = !baselineRows.has('ui-cua') || (
+    uiCuaRow?.config === undefined
+      && (Array.isArray(uiCuaRow?.inject) ? uiCuaRow.inject.includes('forgeEnterpriseBase') : uiCuaRow?.inject?.forgeEnterpriseBase !== undefined)
+  );
+  const uiCuaObserved = observed['ui-cua'];
+  const uiCuaExplicitObserved = observed['ui-cua-explicit-true'];
+  const nativeObserved = nativeModules.every(({ key }) => {
+    const resolved = observed[`cua-${key}`];
+    const explicitFalse = observed[`cua-${key}-explicit-false`];
+    return resolved?.blockSystemInput !== undefined
+      && readConfigValue(resolved.blockSystemInput) === true
+      && readConfigValue(explicitFalse?.blockSystemInput) === false;
+  });
+  record('installed-cua-defaults-enforce-disabled-and-block-input',
+    Boolean(defaultsRow) && uiCuaPatchClean && cuaModule !== null
+      && loadErrors.length === 0
+      && typeof uiCuaObserved?.enabled?.get === 'function'
+      && uiCuaObserved.enabled.get() === false
+      && readConfigValue(uiCuaExplicitObserved?.enabled) === true
+      && nativeObserved,
+    {
+      uiCuaPatchClean,
+      schemaBacked: cuaModule,
+      nativeProviders: nativeModules.map(({ name }) => name),
+      loadErrors,
+      observed: Object.fromEntries(Object.entries(observed).map(([id, cfg]) => [id, summarizeConfig(cfg)])),
+    });
+  const auxSlots = [
+    'auxiliary-model-session-title',
+    'auxiliary-model-timeline-report',
+    'auxiliary-model-translation',
+    'auxiliary-model-auto-review',
+  ];
+  const presentSlots = auxSlots.filter(id => baselineRows.has(id));
+  const auxMain = patchedById.get('auxiliary-model');
+  const slotsDisabled = presentSlots.every(id => patchedById.get(id)?.disabled === true);
+  const candidatesCleared = !baselineRows.has('auxiliary-model') || (
+    auxMain?.disabled !== true
+      && Array.isArray(auxMain?.config?.candidates)
+      && auxMain.config.candidates.length === 0
+  );
+  const webRequiresAux = profile !== 'web' || (presentSlots.length === 4 && baselineRows.has('auxiliary-model'));
+  record('installed-patch-takes-over-auxiliary-model',
+    webRequiresAux && slotsDisabled && candidatesCleared,
+    { profile, presentSlots, candidates: auxMain?.config?.candidates });
 }
 
 async function activateInstalled(label, host) {
@@ -741,6 +924,7 @@ try {
     { sections: sections.length, policyRows: policyRows.map((rows) => rows.length), actions, managerRows: ownerCounts('heluo-skills-manager') },
   );
   await probeCompactionDefaults(host, patchedRows);
+  await probeCuaAndAuxiliaryComposition(host, baselineRows, patchedById);
   activateInFreshProcess('install');
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
   const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });

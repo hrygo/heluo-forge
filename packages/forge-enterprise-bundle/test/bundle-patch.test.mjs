@@ -161,6 +161,29 @@ function insertedRows(text) {
   return [...text.matchAll(/^ {4}- id: (\S+)\n {6}name: '([^']+)'$/gmu)].map((m) => [m[1], m[2]]);
 }
 
+const AUXILIARY_SLOT_ROW_TEXT = Object.freeze([
+  "name: '@deepseek-ai/dsh-auxiliary-model/slot'",
+  'disabled: true',
+]);
+
+const AUXILIARY_MODEL_ROW_TEXT = Object.freeze([
+  "name: '@deepseek-ai/dsh-auxiliary-model'",
+  'config:',
+  'candidates: []',
+]);
+
+const AUXILIARY_TASK_SLOT_IDS = Object.freeze([
+  'auxiliary-model-auto-review',
+  'auxiliary-model-session-title',
+  'auxiliary-model-timeline-report',
+  'auxiliary-model-translation',
+]);
+
+const auxiliaryModelRowProblems = (rows) => [
+  ...guardedDisabledRowProblems(rows, 'auxiliary-model', AUXILIARY_MODEL_ROW_TEXT),
+  ...AUXILIARY_TASK_SLOT_IDS.flatMap((id) => guardedDisabledRowProblems(rows, id, AUXILIARY_SLOT_ROW_TEXT)),
+];
+
 test('the base patch disables official access, generic model configuration and local credentials', async () => {
   const rows = topRows(await read(BASE_PATCH));
   const disabled = [...rows.entries()].filter(([, body]) => isDisabledRow(body)).map(([id]) => id);
@@ -172,9 +195,49 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['app-cast', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'plugin-manager', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-cua', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
-    '顶层行只覆盖声明的官方停用项、内置运行时、压缩预算的启动依赖与插件管理器的注册表备选',
+    [
+      'app-cast',
+      'auxiliary-model',
+      ...AUXILIARY_TASK_SLOT_IDS,
+      'compaction-basic',
+      'credentials',
+      'deepseek-account',
+      'llm-deepseek',
+      'llm-deepseek-account',
+      'llm-pi-ai',
+      'plugin-manager',
+      'skill-office',
+      'ui-account-notifications',
+      'ui-brand-official',
+      'ui-cua',
+      'ui-settings-account',
+      'ui-settings-models',
+      'workspace-dependencies',
+    ].sort(),
+    '顶层行只覆盖声明的官方停用项、辅助模型接管行、内置运行时、压缩/CUA 启动依赖与插件管理器注册表备选',
   );
+});
+
+test('官方辅助模型候选被清空且四条官方任务偏好行均带 name 守卫停用（D5 / U9）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(auxiliaryModelRowProblems(rows), []);
+  assert.deepEqual(rows.get('ui-settings-models'), ['disabled: true'], '共享与任务辅助模型设置页随 ui-settings-models 一并保持停用');
+  assert.equal(rows.get('auxiliary-model').some((line) => line.startsWith('disabled:')), false, '共享 auxiliary-model 服务保持激活供 IAM 注册固定偏好');
+
+  const variants = [
+    ['删除 auxiliary-model 候选清空：未接管任务会回退探测官方账号/API Key 候选', (variant) => variant.delete('auxiliary-model')],
+    ['保留官方候选条目', (variant) => variant.set('auxiliary-model', [AUXILIARY_MODEL_ROW_TEXT[0], 'config:', "candidates: [{ provider: 'deepseek-account', model: 'deepseek-flash' }]"])],
+    ['停用 auxiliary-model 服务本身：IAM 无法向宿主注册固定任务偏好', (variant) => variant.set('auxiliary-model', [AUXILIARY_MODEL_ROW_TEXT[0], 'disabled: true'])],
+    ...AUXILIARY_TASK_SLOT_IDS.map((id) => [
+      `漏停 ${id}：与 IAM 注册的固定任务偏好冲突并允许旧用户配置生效`,
+      (variant) => variant.delete(id),
+    ]),
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(auxiliaryModelRowProblems(variant).length > 0, label);
+  }
 });
 
 test('the upstream account notifications UI is disabled behind a name guard', async () => {
@@ -284,11 +347,13 @@ test('反向：官方品牌占位行的任何一处改动都被识别，并说�
   assert.match(await read(BASE_PATCH), /^ {4}- id: heluo-brand\n {6}name: '@heluo\/forge-core-brand'$/mu);
 });
 
-test('官方 Computer Use 入口按 macOS 14+ 与 Windows 11 x64 的版本和架构准入', async () => {
+test('官方 Computer Use 入口按 macOS 14+ 与 Windows 11 x64 的版本和架构准入，并等待底座默认钩子且不携带 config', async () => {
   const rows = topRows(await read(BASE_PATCH));
   const row = rows.get('ui-cua') ?? [];
   assert.equal(row[0], "name: '@deepseek-ai/dsh-cua'", '按 name 守卫，只命中官方 CUA 插件');
-  assert.equal(row.length, 2, '只停用该行，不覆盖用户保存的 enabled / blockPreview 配置');
+  assert.equal(row[2], "inject: ['forgeEnterpriseBase']", '等待底座发布服务，确保默认钩子先于 ui-cua 与原生 provider 解析');
+  assert.equal(row.length, 3, '只带 name、disabled 与 inject，不携带 config 以免覆盖用户显式设置');
+  assert.equal(row.some((line) => line.startsWith('config:')), false, 'ui-cua 行禁止写 config');
   const expression = expressionOf(rows, 'ui-cua', 'disabled');
   const gate = (platform, arch, release) => evaluateCuaGate(expression, platform, arch, release);
   const cases = [
@@ -412,7 +477,8 @@ test('the Basic compaction engine takes its ordering from the base service, not 
   ]);
   assert.equal(rows.has('agent-preset-registry'), false, '预设注册器不需要启动屏障，注入 await 会让它永久 pending');
   assert.doesNotMatch(text, /await: true/u, '当前宿主的模板不再使用 loader await 屏障');
-  assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise-bundle\/compaction-defaults'\n {6}config:\n {8}headroomTokens: 32000\n {8}maxTokens: 12000$/mu);
+  assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise-bundle\/compaction-defaults'\n {6}config:\n {8}maxTokens: 12000\n {4}- id: heluo-enterprise-base$/mu);
+  assert.doesNotMatch(text, /headroomTokens:/u, '0.4 起不再在补丁层固定旧 headroomTokens: 32000');
 });
 
 test('the base bundle mounts universal account, keychain, policy, brand and compaction rows', async () => {

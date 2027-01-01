@@ -7611,6 +7611,11 @@ ${CFG_CSS}`;
       initialStepHint = '',
       initialDismissedTipKey = '',
       watchDraftConsumed = null,
+      hostSessionId = null,
+      hostSessions = null,
+      workspaceFiles = null,
+      fileActions = null,
+      downloadBlob = workbenchApi.downloadDeliverableBlob,
       onStepChange,
       onDismissTipKeyChange,
       onDismissHandoffTip,
@@ -8198,8 +8203,18 @@ ${CFG_CSS}`;
         if (!dlv?.deliveryId) return;
         setBusyLabel('正在下载本地 Word...');
         try {
-          await downloadDeliverableFile({ delivery: dlv });
-          onNotice?.('已触发高保真 Word (.docx) 下载');
+          const targetSessionId = hostSessionId || session?.chatSessionId || null;
+          const hostId = resolveSessionHostId(hostSessions, targetSessionId);
+          const outcome = await downloadDeliverableFile({
+            delivery: dlv,
+            sessionId: targetSessionId,
+            hostId,
+            sessions: hostSessions,
+            workspaceFiles,
+            fileActions,
+            downloadBlob,
+          });
+          onNotice?.(outcome?.cancelled ? '已取消保存' : '已触发高保真 Word (.docx) 下载');
         } catch (err) {
           setErrMsg(err?.message || '下载 Word 失败');
         } finally {
@@ -13748,6 +13763,11 @@ ${CFG_CSS}`;
             initialStepHint: ctx.handoffDocgenStep,
             initialDismissedTipKey: ctx.dismissedAwaitingTipKey,
             watchDraftConsumed: ctx.watchDraftConsumed,
+            hostSessionId: ctx.hostSessionId ?? null,
+            hostSessions: ctx.hostSessions ?? null,
+            workspaceFiles: ctx.workspaceFiles ?? null,
+            fileActions: ctx.fileActions ?? null,
+            downloadBlob: ctx.downloadBlob ?? workbenchApi.downloadDeliverableBlob,
             onStepChange: ctx.setHandoffDocgenStep,
             onDismissTipKeyChange: ctx.setDismissedAwaitingTipKey,
             onDismissHandoffTip: () => ctx.setHandoffTip(''),
@@ -13977,16 +13997,65 @@ ${CFG_CSS}`;
       },
     };
 
-    async function downloadDeliverableFile({
-      delivery,
-      sessionId = null,
-      workspaceFiles = null,
-      fileActions = null,
-      downloadBlob = workbenchApi.downloadDeliverableBlob,
-      signal,
-    } = {}) {
+    function isAbsoluteFilePath(value) {
+      if (typeof value !== 'string' || value.length === 0) return false;
+      if (/[\u0000-\u001f\u007f]/u.test(value)) return false;
+      // POSIX absolute path (/...) — reject bare or malformed // prefixes
+      if (value.startsWith('/')) {
+        return !value.startsWith('//');
+      }
+      // Windows drive-letter absolute path (X:\... or X:/...)
+      if (/^[A-Za-z]:[/\\]/u.test(value)) return true;
+      // Windows UNC path (\\server\share\... or \\server\share)
+      if (/^\\\\[^/\\]+\\[^/\\]+/u.test(value)) return true;
+      return false;
+    }
+
+    function resolveSessionHostId(sessions, sessionId) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return undefined;
+      if (typeof sessions?.binding !== 'function') {
+        console.debug?.('[forge-devops-workbench] sessions.binding unavailable; treating workingDirectoryHost as local');
+        return undefined;
+      }
+      try {
+        const binding = sessions.binding(sessionId);
+        if (!binding) {
+          console.debug?.('[forge-devops-workbench] open session binding absent; treating workingDirectoryHost as local');
+          return undefined;
+        }
+        const face = binding?.session?.projections?.faceOf?.('workingDirectoryHost');
+        if (typeof face?.getSnapshot !== 'function') {
+          console.debug?.('[forge-devops-workbench] workingDirectoryHost projection face unavailable; treating as local');
+          return undefined;
+        }
+        const snapshot = face.getSnapshot();
+        if (snapshot && typeof snapshot === 'object' && typeof snapshot.id === 'string' && snapshot.id.trim() !== '') {
+          return snapshot.id.trim();
+        }
+        return undefined;
+      } catch (err) {
+        console.debug?.('[forge-devops-workbench] failed reading workingDirectoryHost snapshot; treating as local', err?.message || err);
+        return undefined;
+      }
+    }
+
+    async function downloadDeliverableFile(options = {}) {
+      const {
+        delivery,
+        sessionId = null,
+        hostId = undefined,
+        sessions = null,
+        workspaceFiles = null,
+        fileActions = null,
+        downloadBlob = workbenchApi.downloadDeliverableBlob,
+        signal,
+      } = options ?? {};
+      const hasExplicitHostId = Boolean(options && typeof options === 'object' && Object.hasOwn(options, 'hostId'));
       if (!delivery || !delivery.deliveryId) {
         throw new Error('缺少有效交付记录标识');
+      }
+      if (signal?.aborted) {
+        throw signal.reason ?? Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
       }
       const BlobCtor = globalThis.Blob;
       const toBlob = (bytes) => (
@@ -13994,16 +14063,23 @@ ${CFG_CSS}`;
           ? new BlobCtor([bytes], { type: DOCX_MIME })
           : { size: bytes.byteLength, type: DOCX_MIME, bytes }
       );
+      const effectiveHostId = typeof hostId === 'string' && hostId.trim() !== ''
+        ? hostId.trim()
+        : (!hasExplicitHostId ? resolveSessionHostId(sessions, sessionId) : undefined);
+      let channel1Failure = null;
 
-      // 通道 1：优先走宿主 workspaceFiles.readBytes + fileActions.save
+      // 通道 1：优先走宿主 workspaceFiles.readBytes + fileActions.save（仅接受绝对路径）
       if (
         sessionId
-        && delivery.docxPath
+        && isAbsoluteFilePath(delivery.docxPath)
         && typeof workspaceFiles?.readBytes === 'function'
         && typeof fileActions?.save === 'function'
       ) {
         try {
-          const readRes = await workspaceFiles.readBytes(sessionId, delivery.docxPath, {}, signal);
+          const location = effectiveHostId
+            ? { path: delivery.docxPath, hostId: effectiveHostId }
+            : { path: delivery.docxPath };
+          const readRes = await workspaceFiles.readBytes(sessionId, location, {}, signal);
           if (readRes?.ok && readRes.value?.data) {
             const bytes = new Uint8Array(readRes.value.data);
             const saveOutcome = await fileActions.save(
@@ -14020,17 +14096,30 @@ ${CFG_CSS}`;
             }
             return { ok: true, channel: 'workspace-file-actions', saveOutcome };
           }
+          channel1Failure = readRes?.error?.message || readRes?.error?.code || 'workspaceFiles.readBytes 未返回有效数据';
         } catch (err) {
-          if (err?.name === 'AbortError') throw err;
-          // 路径未在工作区白名单等情况自动平滑降级同源下载接口
+          if (err?.name === 'AbortError' || signal?.aborted) throw err;
+          channel1Failure = err?.message || String(err);
         }
       }
 
       // 通道 2：同源受控 HTTP 二进制下载端点
-      const res = await downloadBlob(delivery.deliveryId, { signal });
-      const blob = res?.blob;
-      if (!blob) {
-        throw new Error('未获取到有效文档二进制流');
+      let blob;
+      try {
+        const res = await downloadBlob(delivery.deliveryId, { signal });
+        blob = res?.blob;
+        if (!blob) {
+          throw new Error('未获取到有效文档二进制流');
+        }
+      } catch (err2) {
+        if (err2?.name === 'AbortError' || signal?.aborted) throw err2;
+        if (channel1Failure !== null) {
+          throw new Error(
+            `下载交付文件失败（工作区文件通道：${channel1Failure}；同源 HTTP 通道：${err2?.message || String(err2)}）`,
+            { cause: err2 },
+          );
+        }
+        throw err2;
       }
       if (typeof fileActions?.save === 'function') {
         const saveOutcome = await fileActions.save(
@@ -14444,6 +14533,7 @@ ${CFG_CSS}`;
       const hostSvcs = typeof props?.getDeliverableHostServices === 'function'
         ? props.getDeliverableHostServices()
         : {};
+      const sessions = props?.sessions ?? hostSvcs?.sessions ?? null;
       const workspaceFiles = props?.workspaceFiles ?? hostSvcs?.workspaceFiles ?? null;
       const fileActions = props?.fileActions ?? hostSvcs?.fileActions ?? null;
       const downloadBlob = props?.downloadBlob ?? workbenchApi.downloadDeliverableBlob;
@@ -14513,9 +14603,13 @@ ${CFG_CSS}`;
         setBusyId(dlv.deliveryId);
         setStatusById((prev) => ({ ...prev, [dlv.deliveryId]: { tone: 'info', text: '' } }));
         try {
+          const currentSessionId = props?.sessionId ?? null;
+          const hostId = props?.hostId !== undefined ? props.hostId : resolveSessionHostId(sessions, currentSessionId);
           const outcome = await downloadDeliverableFile({
             delivery: dlv,
-            sessionId: props?.sessionId ?? null,
+            sessionId: currentSessionId,
+            hostId,
+            sessions,
             workspaceFiles,
             fileActions,
             downloadBlob,
@@ -14607,7 +14701,7 @@ ${CFG_CSS}`;
                   className: 'heluo-wb-dlv-btn primary',
                   'data-testid': 'wb-dlv-download-btn',
                   disabled: Boolean(busyId),
-                  onClick: () => void handleDownload(dlv),
+                  onClick: () => handleDownload(dlv),
                 },
                 isBusy ? '下载中...' : '下载 Word (.docx)',
               ),
@@ -15691,6 +15785,11 @@ ${CFG_CSS}`;
                     setDismissedAwaitingTipKey,
                     watchDraftConsumed: draftBridge.watchDraftConsumed,
                     canOpenNewSession: draftBridge.canOpenNewSession,
+                    hostSessionId: sessionId || (typeof getHostServices === 'function' ? getHostServices()?.activeSessionId : null) || null,
+                    hostSessions: props?.sessions ?? (typeof getHostServices === 'function' ? getHostServices()?.sessions : null) ?? null,
+                    workspaceFiles: props?.workspaceFiles ?? (typeof getHostServices === 'function' ? getHostServices()?.workspaceFiles : null) ?? null,
+                    fileActions: props?.fileActions ?? (typeof getHostServices === 'function' ? getHostServices()?.fileActions : null) ?? null,
+                    downloadBlob: props?.downloadBlob ?? workbenchApi.downloadDeliverableBlob,
                     handleDeliverDraftDirect,
                     handleDocgenLanded,
                     setNotice,
@@ -15905,11 +16004,14 @@ ${CFG_CSS}`;
         sessions: sessionsRef,
         uiWorkspace: uiWorkspaceRef,
         workspaces: workspacesRef,
+        fileActions: fileActionsRef,
+        workspaceFiles: workspaceFilesRef,
         activeSessionId: sidebarRightRef?.mounted?.getSnapshot?.() ?? null,
         openWorkbenchInSession,
       });
 
       const getDeliverableHostServices = () => ({
+        sessions: sessionsRef,
         fileActions: fileActionsRef,
         workspaceFiles: workspaceFilesRef,
       });
@@ -16237,10 +16339,11 @@ ${CFG_CSS}`;
           };
         });
 
-        ctx.inject(['remote.workspaceFiles'], (scope) => {
-          workspaceFilesRef = scope?.remote?.workspaceFiles ?? scope?.['remote.workspaceFiles'] ?? null;
+        ctx.inject(['remote', 'remote:workspaceFiles'], (scope) => {
+          const bound = scope?.remote?.workspaceFiles ?? null;
+          workspaceFilesRef = bound;
           return () => {
-            workspaceFilesRef = null;
+            if (workspaceFilesRef === bound) workspaceFilesRef = null;
           };
         });
 
@@ -16399,6 +16502,9 @@ ${CFG_CSS}`;
       forgeReqDeliverablesDefinition,
       ReqDeliverableTailCard,
       ReqDeliverToolRow,
+      DocgenWorkspace,
+      isAbsoluteFilePath,
+      resolveSessionHostId,
       downloadDeliverableFile,
     };
   },

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="264" viewBox="0 0 760 264" role="img" aria-labelledby="title desc">
+  <title id="title">历史配置升级清洗、多模态图片预算与分模型策略派生全链路</title>
+  <desc id="desc">左侧上方为历史配置升级清洗（剥离低于 32769 的旧覆写、钳位超出 maxContextWindow 的覆写）汇入 DSH 0.4 压缩可解门禁（W 大于等于 32769 准入）；左侧下方为多模态图片长边 2000px 缩放与 768KiB 单图预算、以及分模型 modelPolicies 自动派生 minSummaryTokens 钩子，最终共同汇入右侧运行期长会话自动压缩（摘要输出封顶 12000）。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-main { font-size: 15px; font-weight: 500; fill: #182230; }
+    .t-sub { font-size: 12.5px; fill: #556070; }
+    .t-code {
+      font-family: 'Google Sans Code', 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      fill: #182230;
+    }
+    .edge { fill: none; stroke: #2D3748; stroke-width: 1.5; stroke-dasharray: 2 5; stroke-linecap: round; marker-end: url(#caret); }
+  </style>
+  <defs>
+    <marker id="caret" viewBox="0 0 10 10" refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 3 1.2 L 7.5 5 L 3 8.8" fill="none" stroke="#2D3748" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="263" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <rect x="28" y="32" width="196" height="82" rx="41" fill="#EFECE6" stroke="#9EA5B0" stroke-width="1" />
+  <text class="t-main" x="126" y="62" text-anchor="middle" dominant-baseline="central">历史覆写升级清洗</text>
+  <text class="t-sub" x="126" y="85" text-anchor="middle" dominant-baseline="central">剥离低值 · 钳位上限 256K</text>
+
+  <line class="edge" x1="232" y1="73" x2="272" y2="73" />
+
+  <rect x="280" y="32" width="196" height="82" rx="41" fill="#DCEEFF" stroke="#2575FC" stroke-width="1.4" />
+  <text class="t-main" x="378" y="62" text-anchor="middle" dominant-baseline="central">0.4 压缩可解门禁</text>
+  <text class="t-code" x="378" y="85" text-anchor="middle" dominant-baseline="central">W ≥ 32,769 准入</text>
+
+  <rect x="28" y="150" width="196" height="82" rx="41" fill="#FFFFFF" stroke="#8C939E" stroke-width="1" />
+  <text class="t-main" x="126" y="180" text-anchor="middle" dominant-baseline="central">多模态长截图压缩</text>
+  <text class="t-code" x="126" y="203" text-anchor="middle" dominant-baseline="central">≤ 2000px · 768 KiB</text>
+
+  <line class="edge" x1="232" y1="191" x2="272" y2="191" />
+
+  <rect x="280" y="150" width="196" height="82" rx="41" fill="#FFFFFF" stroke="#8C939E" stroke-width="1" />
+  <text class="t-main" x="378" y="180" text-anchor="middle" dominant-baseline="central">分模型策略钩子</text>
+  <text class="t-sub" x="378" y="203" text-anchor="middle" dominant-baseline="central">自动派生最小摘要下限</text>
+
+  <path class="edge" d="M 484 73 L 496 73 Q 512 73 512 89 L 512 100 Q 512 116 528 116 L 536 116" />
+  <path class="edge" d="M 484 191 L 496 191 Q 512 191 512 175 L 512 164 Q 512 148 528 148 L 536 148" />
+
+  <rect x="544" y="91" width="188" height="82" rx="41" fill="#DCEEFF" stroke="#2575FC" stroke-width="1.4" />
+  <text class="t-main" x="638" y="121" text-anchor="middle" dominant-baseline="central">运行期长会话压缩</text>
+  <text class="t-code" x="638" y="144" text-anchor="middle" dominant-baseline="central">摘要封顶 12,000</text>
+</svg>

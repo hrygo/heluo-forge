@@ -300,7 +300,7 @@ export async function apply(ctx, config = {}) {
     return null;
   };
   // 当前基线起唯一准入接缝是 connection.admit；共享绑定同时声明
-  // connection.authentication，严格注入代理才允许 admit 读取它的子服务。
+  // connection:authentication，严格注入代理才允许 admit 读取它的子服务。
   const connectionAdmission = bindConnectionAdmission(ctx);
   const delegraTarget = typeof config?.delegraTarget === 'string' ? config.delegraTarget.trim() : '';
   const delegraBaseUrl = typeof config?.delegraBaseUrl === 'string' ? config.delegraBaseUrl.trim() : '';

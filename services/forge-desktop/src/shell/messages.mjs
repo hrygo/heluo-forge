@@ -63,6 +63,12 @@ const GUIDANCE = Object.freeze({
   OFFICE_ENGINE_LOCK_TIMEOUT: '正在等待其他进程完成 Office 引擎解压，超时未就绪。请稍后重试。',
   OFFICE_ENGINE_ACCESS_DENIED: '首次解压 Office 引擎被系统权限或安全软件拦截。请检查终端安全策略后重试。',
   OFFICE_ENGINE_EXTRACT_FAILED: '首次解压 Office 引擎失败。请重试，若仍失败请把诊断信息发给管理员。',
+  UPGRADE_STATE_FAILED: '升级前未能完成本地工作区与定时任务状态备份，原有数据尚未迁移且未加载新版引擎。请检查磁盘可用空间与 ~/.dsh 目录读写权限后点「重试」；若仍失败，请把诊断信息发给管理员。',
+  UPGRADE_STATE_UNREADABLE: '升级前未能读取或校验本地工作区与定时任务状态文件，原有数据尚未迁移。请检查 ~/.dsh/storages 目录及文件的读写权限和格式完整性后点「重试」。',
+  UPGRADE_STATE_SNAPSHOT_NO_SPACE: '升级前备份本地状态时磁盘可用空间不足，原有数据尚未迁移。请释放至少数 MB 磁盘空间后点「重试」。',
+  UPGRADE_STATE_SNAPSHOT_WRITE_FAILED: '升级前写入本地状态备份失败，原有数据尚未迁移。请确认 ~/.dsh/enterprise-archives 目录可写且未被安全软件拦截后点「重试」。',
+  UPGRADE_STATE_INVALID_SNAPSHOT: '本地状态快照清单或文件摘要校验未通过，未修改当前状态文件。请核对快照目录完整性后重试。',
+  UPGRADE_STATE_RESTORE_FAILED: '恢复本地状态快照时写入失败。请检查 ~/.dsh/storages 与旁路备份目录权限后重试。',
   UNKNOWN: '请重新打开小原 Work。如果还是打不开，请联系管理员。',
 });
 
@@ -84,5 +90,31 @@ export function workspaceConfigGuidance(reason) {
       return { reason: '模型网关地址有误', remedy: '请检查企业配置中的 managedModels.baseURL，填写完整的 HTTP 或 HTTPS 地址，去掉账号、密码、查询参数和片段后点「重试」。' };
     default:
       return null;
+  }
+}
+
+/** Fixed recovery guidance when pre-upgrade state snapshot gate stops before DSH loads. */
+export function upgradeStateGuidance(reason) {
+  switch (reason) {
+    case 'upgrade_state_snapshot_no_space':
+      return {
+        reason: '升级前状态备份空间不足（数据尚未迁移）',
+        remedy: '升级前未能备份本地工作区与定时任务状态，原有数据尚未迁移。请清理磁盘可用空间后点「重试」；若仍失败，请把诊断信息发给管理员。',
+      };
+    case 'upgrade_state_unreadable':
+      return {
+        reason: '升级前状态文件无法核验（数据尚未迁移）',
+        remedy: '升级前发现本地状态文件不可读、为符号链接或格式异常，原有数据尚未迁移。请检查 ~/.dsh/storages 下的 workspace.json 与 schedule.json 权限及内容后点「重试」。',
+      };
+    case 'upgrade_state_snapshot_write_failed':
+      return {
+        reason: '升级前状态备份写入失败（数据尚未迁移）',
+        remedy: '升级前无法写入状态备份目录，原有数据尚未迁移。请确认 ~/.dsh/enterprise-archives 目录可写且未被占用或拦截后点「重试」。',
+      };
+    default:
+      return {
+        reason: '升级前状态备份未完成（数据尚未迁移）',
+        remedy: GUIDANCE.UPGRADE_STATE_FAILED,
+      };
   }
 }

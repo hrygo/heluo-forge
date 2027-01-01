@@ -36,7 +36,10 @@ test('enterprise images reach the mock gateway via the locked DSH adapter and at
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).imagePosts, 3);
+  const summary = JSON.parse(result.stdout);
+  assert.equal(summary.imagePosts, 4);
+  assert.equal(summary.longScreenshot?.decodable, true);
+  assert.equal(summary.longScreenshot?.height, 2000);
 });
 
 for (const [label, settings] of [

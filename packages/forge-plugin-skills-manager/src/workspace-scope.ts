@@ -1,12 +1,40 @@
+import { isAbsolute } from "node:path";
 import type { HostContext } from "./host-types.js";
+
 export function registeredWorkspacePaths(ctx: HostContext): string[] | undefined {
   try {
     const registry = typeof ctx.get === "function" ? ctx.get("workspaceRegistry") : undefined;
-    if (!registry || typeof registry.list !== "function") return undefined;
-    return [...registry.list()].flatMap((item) => {
-      const path = item?.path ?? item?.cwd;
-      return typeof path === "string" && path.trim() ? [path.trim()] : [];
-    });
+    if (
+      !registry
+      || typeof registry.list !== "function"
+      || !registry.environments
+      || typeof registry.environments.get !== "function"
+    ) {
+      return undefined;
+    }
+    const workspaces = registry.list();
+    if (!Array.isArray(workspaces)) return undefined;
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    let resolvedAnyEnvironment = false;
+    for (const workspace of workspaces) {
+      const envId = typeof workspace?.defaultEnvironmentId === "string"
+        ? workspace.defaultEnvironmentId.trim()
+        : "";
+      if (!envId) continue;
+      const environment = registry.environments.get(envId);
+      if (!environment || !Array.isArray(environment.resources)) continue;
+      resolvedAnyEnvironment = true;
+      for (const resource of environment.resources) {
+        if (resource?.kind !== "dir" || typeof resource.path !== "string") continue;
+        const trimmed = resource.path.trim();
+        if (!trimmed || !isAbsolute(trimmed) || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        paths.push(trimmed);
+      }
+    }
+    if (workspaces.length > 0 && !resolvedAnyEnvironment) return undefined;
+    return paths;
   } catch {
     return undefined;
   }
