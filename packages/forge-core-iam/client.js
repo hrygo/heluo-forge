@@ -3179,7 +3179,10 @@ window.__ModuleLoader__.load({
       unreachable: { label: '暂时无法连接登录服务', badge: 'error' },
       error: { label: '需要处理', badge: 'error' },
     };
-    const STORAGE_RECOVERY_NOTICE = '本地凭据存储繁忙，正在自动重试';
+    // Shared by the storage read-lock backoff and the transient Discovery
+    // retry: the cause can be the local store or the sign-in service, so the
+    // notice must not name either of them.
+    const STORAGE_RECOVERY_NOTICE = '正在自动恢复会话，请稍候';
     const SESSION_VERIFYING_NOTICE = '正在核验企业会话';
     const SESSION_RENEWING_NOTICE = '企业会话待续期';
     const SESSION_RELOGIN_TOOLTIP = `${SESSION_RENEWING_NOTICE}，点击重新登录`;

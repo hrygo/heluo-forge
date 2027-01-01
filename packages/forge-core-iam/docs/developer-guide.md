@@ -351,6 +351,8 @@ SDK 的 `currentSelection()` 声明始终返回 provider/model 对象，没有 e
 
 自动续期和面板同步遇到 SQLite 首次读锁 `CRED_LOCK_TIMEOUT` 时，Host 暂停令牌消费并安排一次 1 秒后的凭据重读。面板轮询共享该重试，持续锁争用时每次失败后继续退避。读回同一绑定中的有效授权后，Host 发布授权、状态和错误码，账号页与服务会话据此恢复。迟到的计时器读锁错误将到期时间交给当前的同一授权重读，包括正在观察 `pending` 的读取。若确认请求未发送且原授权已还原，Host 保留原续期时间，到期后的退避受剩余刷新有效期限制。网关摘要独立核验，普通账号切换等待摘要返回后再次校验当前会话的凭据库和客户端认证绑定。所有 `pending` 等待均固定原子信任绑定及观察截止时间，换绑后旧等待失败关闭。读取后的 claim、Token 端点和提交继续遵守防重放协议。
 
+仅配置 Discovery 的冷启动在解析 issuer 时遇到网络不可达、超时、HTTP 408/429/5xx 或非法响应，Host 不丢弃已保存授权，也不把它判成上下文不匹配，而是发布 `unreachable` + `IAM_CREDENTIALS_UNAVAILABLE` 的可重试恢复态，记录一条 `store-sync`（`stage=discovery`、`reason=discovery-unreachable`、`delayMs`、`causeCode`），按 5 秒起、翻倍、上限 30 秒的延迟重新拉取 Discovery；拉取成功后记录 `reason=discovery-recovered` 并恢复会话。此期间的普通同步与面板轮询不重复探测 Discovery，直接沿用恢复态。文档 issuer 不匹配、文档不符合配置契约或其它不可重试的 HTTP 状态属于永久失败，仍按 `IAM_GRANT_CONTEXT_MISMATCH` 失败关闭且本进程内不再探测。
+
 Host 将授权码换票失败和会话续期事件写入 `$DSH_HOME/logs/forge-iam-session-renewal.jsonl`。`DSH_HOME` 为空时使用 `~/.dsh/logs/forge-iam-session-renewal.jsonl`。按故障时间查找对应记录，使用 `hostId` 区分插件运行实例，使用 `renewalId` 关联同一实例的后台计时器与刷新尝试。每条记录包含 UTC 时间和插件版本，到期时间和计时器截止时间使用 Unix 毫秒值。
 
 每个日志目录保留 1 MiB 活跃文件和一份 1 MiB 的 `.1` 归档，写入时清理已超限的旧文件。共享实际目录的 Host 使用同名 `.lock.sqlite` 空文件串行执行大小检查、轮转和追加。目录重定向使用实际目录的同一把锁，进程退出由操作系统释放该锁。每进程每路径最多积压 128 条待写事件，包含正在写入的一条。争用锁最多等待 250 毫秒，锁等待超时、队列满或 I/O 失败时舍弃对应事件并发出固定告警。日志队列独立于续期和卸载。
@@ -374,7 +376,7 @@ Host 将授权码换票失败和会话续期事件写入 `$DSH_HOME/logs/forge-i
 
 - IAM 单记录事务依赖所有参与者遵守协议，且同记录跨进程排他与提交确认可靠；provider 迟到提交无法靠回读自证已消除。此事务不提供网关两键或会话整体线性一致性，网关另受独立联合能力门禁约束。
 - 默认组合经 `iam-atomic-store` 绑定 verifier；未知 provider 上旧有效 grant 仍可 ready/读取，退出保留持久记录。存储门禁不能抵御同权 JS 直接写存储。
-- 旧 V1 不携带 discovery 来源，不能从旧记录自己取得可信 issuer。启动不联网；无明确 issuer pin 或本实例已验证的 metadata 上下文时，拒绝恢复身份、返回 AT 或采用其主体保存网关 Key，保留持久记录。公共 V1 会话需具备 `sessionInstanceId` 且匹配可信 issuer 上下文；缺少标识时拒绝采用，不自动补齐或迁移。只配 discovery 的新登录仍是有效配置，本实例取得可信 metadata 后可按其固定上下文处理会话。
+- 旧 V1 不携带 discovery 来源，不能从旧记录自己取得可信 issuer。显式 issuer 模式启动不联网；discovery-only 模式在恢复已保存会话前解析一次 Discovery 文档（仅遇到可重试的瞬时失败时按退避自动重新拉取，永久失败不重试），无明确 issuer pin 且本实例尚未取得已验证 metadata 上下文时，拒绝恢复身份、返回 AT 或采用其主体保存网关 Key，保留持久记录。公共 V1 会话需具备 `sessionInstanceId` 且匹配可信 issuer 上下文；缺少标识时拒绝采用，不自动补齐或迁移。只配 discovery 的新登录仍是有效配置，本实例取得可信 metadata 后可按其固定上下文处理会话。
 - [只读模型采样](<../src/model-selection-host.mjs>)已接入 Host 生命周期，本身不保存设置或授予模型/工具执行权限。独立的[判定与记录式适配](<../src/model-gate.mjs>)覆盖显式选择、未知写入和回读缺口；企业模型运行时的默认模型观察同样只读，条件和限制见前文。
 - 本地模型执行门禁与网关消费方已接入；真实企业授权和工具执行入口仍须分别核验。前端隐藏、Key 保存、ownerSubject 匹配及旧引用保留均不能证明实际调用已安全隔离；个人 A/B 授权路线及服务端归属校验未完成。
 - 自动迁移旧凭据存储、Client Remote/watch 与凭据探测未实现；真实 GUI/浏览器调度、跨入口顺序、Windows/麒麟平台及真实 IAM/UAG 路径缺少完整验证。界面文案仍为中文，locale 元数据不等于界面全量本地化。

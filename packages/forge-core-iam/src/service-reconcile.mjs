@@ -8,6 +8,27 @@ import { renewalDeadlines, renewalErrorFields } from './session-renewal-log.mjs'
 
 const PENDING_POLL_MS = 50;
 const OBSERVATION_EXPIRED = Symbol('pending observation expired');
+// A discovery-only cold start that cannot reach the document retries with an
+// exponential backoff up to this cap; a permanent document or config failure
+// is never retried in this process.
+const DISCOVERY_RETRY_BACKOFF_MS = 5000;
+const DISCOVERY_RETRY_MAX_BACKOFF_MS = 30000;
+// A captive portal or a misconfigured proxy answers Discovery with a 200 HTML
+// page: the endpoint is reachable, so unlike a dead network the probe keeps
+// escalating past the transport cap up to this slower limit instead of polling
+// it every 30s forever. The portal session can still complete later, so
+// probing never stops outright.
+const DISCOVERY_INVALID_RESPONSE_MAX_BACKOFF_MS = 300000;
+
+// Only transport-level and retryable status failures can recover on their own.
+// A discovery document that violates the config contract will not change by
+// waiting, so its failure stays permanent for the life of this process.
+function transientDiscoveryFailure(cause) {
+  if (cause?.code === 'IAM_UNREACHABLE' || cause?.code === 'IAM_INVALID_RESPONSE') return true;
+  const status = cause?.details?.status;
+  return cause?.code === 'IAM_HTTP_ERROR'
+    && (status === 408 || status === 429 || (status >= 500 && status <= 599));
+}
 
 /**
  * The reconciler between the stored record and the live view.
@@ -25,14 +46,26 @@ export function createReconciler(env) {
     // 画像读盘端口（issue #877）：会话恢复时把已缓存的用户信息带回视图。
     hydrateIdentityProfile,
   } = env;
-  // A discovery-only process resolves the document issuer at most once. The
-  // shared promise also makes concurrent cold syncs wait for the same fetch
-  // instead of asserting an empty context; a failed attempt stays failed for
-  // this process, so background syncs do not become probes.
+  // A discovery-only process resolves the document issuer through one shared
+  // promise, so concurrent cold syncs wait for the same fetch instead of
+  // asserting an empty context. A permanent failure stays cached for this
+  // process, so background syncs do not probe a broken document; a transient
+  // failure is reset when a saved grant is waiting, letting the scheduled
+  // retry resolve it and restore the session without a fresh sign-in.
   let issuerResolution = null;
 
   let readRetry = null;
   let recoveryFlight = null;
+
+  function resolveIssuer() {
+    issuerResolution ??= grants.metadata().then(
+      () => ({ resolved: true }),
+      (cause) => transientDiscoveryFailure(cause)
+        ? { transient: true, cause }
+        : { permanent: true, cause },
+    );
+    return issuerResolution;
+  }
 
   function credentialsUnavailable() {
     return (ctx.state === 'error' || ctx.state === 'unreachable') && ctx.error === 'IAM_CREDENTIALS_UNAVAILABLE';
@@ -73,6 +106,21 @@ export function createReconciler(env) {
     readRetry = retry;
     retry.timer = setTimeout(() => { void runReadRetry(retry).catch(() => {}); }, delay);
     retry.timer.unref?.();
+  }
+
+  function scheduleDiscoveryRetry(targetStore, targetCredentials, authEpoch, attempt, cause = null) {
+    // A reachable endpoint that lies about its document (captive portal) keeps
+    // escalating past the transport cap; a genuinely unreachable one stops at
+    // the transport cap and probes again sooner.
+    const delay = Math.min(
+      DISCOVERY_RETRY_BACKOFF_MS * 2 ** attempt,
+      cause?.code === 'IAM_INVALID_RESPONSE'
+        ? DISCOVERY_INVALID_RESPONSE_MAX_BACKOFF_MS
+        : DISCOVERY_RETRY_MAX_BACKOFF_MS,
+    );
+    scheduleRead({ store: targetStore, credentials: targetCredentials, authEpoch, observation: null,
+      grant: null, discovery: true, discoveryAttempt: attempt + 1 }, delay);
+    return delay;
   }
 
   function pendingTimeLeft(observation) {
@@ -193,6 +241,10 @@ export function createReconciler(env) {
     // cancellation, or timeout; a background hydration must not clobber it.
     if (ctx.state === 'authenticating' || hasSignInAttempt()) return ctx.view();
     if (recovery && getAuthEpoch() !== recovery.authEpoch) return ctx.view();
+    // A scheduled discovery retry owns the next fetch. Polls keep the
+    // published recovery view instead of probing Discovery on every read.
+    if (!retry && !recovery && readRetry?.discovery
+      && ctx.state === 'unreachable' && ctx.error === 'IAM_CREDENTIALS_UNAVAILABLE') return ctx.view();
     // Only local pending observation and explicit verified storage recovery
     // may read through an error state.
     const recoveringStorage = () => recovery && credentialsUnavailable();
@@ -227,17 +279,17 @@ export function createReconciler(env) {
         ctx.notify();
       }
     };
+    let discoveryFailure = null;
     if (!expectedIssuer) {
-      if (!issuerResolution) {
-        // Resolve it before reading the saved grant; otherwise every restart
-        // rejects a valid session as a context mismatch. A failed fetch leaves
-        // the issuer empty, so the assertion below still fails closed for a
-        // saved grant.
-        issuerResolution = grants.metadata().catch(() => {});
-      }
-      await issuerResolution;
-      expectedIssuer = ctx.knownIssuer();
+      // Resolve it before reading the saved grant; otherwise every restart
+      // rejects a valid session as a context mismatch. A permanent failure
+      // leaves the issuer empty, so the assertion below still fails closed for
+      // a saved grant; a transient one is handled after the grant read, where
+      // the view can enter a retryable recovery state.
+      const outcome = await resolveIssuer();
       if (!isActive()) return ctx.view();
+      expectedIssuer = ctx.knownIssuer();
+      if (!expectedIssuer && outcome?.transient) discoveryFailure = outcome.cause;
     }
     const targetStore = provider.ensure();
     if (!isActive()) return ctx.view();
@@ -313,7 +365,7 @@ export function createReconciler(env) {
       if (record === OBSERVATION_EXPIRED) return ctx.view();
       ctx.recheckExclusive();
       if (!isCurrent()) return ctx.view();
-      if (retry && !retry.polling) logRenewal?.('store-sync', { stage: 'store-read', reason: 'store-read-recovered' });
+      if (retry && !retry.polling && !retry.discovery) logRenewal?.('store-sync', { stage: 'store-read', reason: 'store-read-recovered' });
       if (!record.ok) {
         const signOutPending = record.reason === 'sign-out-pending';
         const code = signOutPending ? 'IAM_REVOCATION_UNKNOWN' : 'IAM_GRANT_INVALID';
@@ -344,6 +396,25 @@ export function createReconciler(env) {
         return ctx.view();
       }
       if (!observation && token.pendingRefused(record.grant)) return ctx.view();
+      if (discoveryFailure) {
+        // The saved grant is intact; the issuer could not be resolved yet.
+        // Publish a retryable recovery state instead of a terminal context
+        // mismatch so the next backoff can restore the session on its own.
+        const delay = scheduleDiscoveryRetry(targetStore, targetCredentials, syncEpoch, retry?.discoveryAttempt ?? 0, discoveryFailure);
+        // The scheduled retry must fetch again instead of reusing this failure.
+        issuerResolution = null;
+        const entering = ctx.state !== 'unreachable' || ctx.error !== 'IAM_CREDENTIALS_UNAVAILABLE'
+          || ctx.lastGrant !== null;
+        setObservation(null);
+        ctx.lastGrant = null;
+        ctx.state = 'unreachable';
+        ctx.error = 'IAM_CREDENTIALS_UNAVAILABLE';
+        published();
+        logRenewal?.('store-sync', { stage: 'discovery', reason: 'discovery-unreachable',
+          code: ctx.error, state: ctx.state, delayMs: delay, ...renewalErrorFields(discoveryFailure) });
+        if (entering) ctx.notify();
+        return ctx.view();
+      }
       grants.assertGrantContext(record.grant, expectedIssuer);
       const authentication = await beforeDeadline(grants.prepareAuthentication(expectedIssuer, targetStore, targetCredentials, { grant: record.grant, guard: () => {
         if (!isCurrent()) throw new IamError('IAM_CLIENT_AUTH_CHANGED', safeMessage('IAM_CLIENT_AUTH_CHANGED'));
@@ -438,6 +509,9 @@ export function createReconciler(env) {
       ctx.state = isAccessExpired(record.grant, now()) ? 'expired' : 'ready';
       ctx.error = null;
       published();
+      if (retry?.discovery) {
+        logRenewal?.('store-sync', { stage: 'discovery', reason: 'discovery-recovered', state: ctx.state });
+      }
       const gatewayRefresh = retry || recovery || fromObservation || accountChanged ? gateway.refreshSessionSummary() : null;
       adoptConsumption(consumption, record.grant);
       if (logRenewal && (fromObservation || (marker?.state === 'complete' && previousGrant
@@ -493,6 +567,13 @@ export function createReconciler(env) {
         assertClientAuthCurrent(authentication);
       }
     } catch (cause) {
+      // A transient discovery failure must not outlive a sync that failed to
+      // read its grant: the deferred read after a lock timeout and every later
+      // recovery sync must re-probe a possibly recovered Discovery instead of
+      // reusing the stale result. A sync that ends without a failed grant read
+      // (signed out, pending refusal) keeps the cache, so background syncs do
+      // not probe a broken document without a session waiting for it.
+      if (discoveryFailure) issuerResolution = null;
       if (!isCurrent()) return ctx.view();
       if (reading && cause?.code === 'CRED_LOCK_TIMEOUT' && deferRead({ targetStore, targetCredentials,
         authEpoch: syncEpoch, grant: expectedGrant, observation, recovery }, retry)) return ctx.view();
@@ -507,6 +588,7 @@ export function createReconciler(env) {
         ? cause.code : 'IAM_CREDENTIALS_UNAVAILABLE';
       logRenewal?.('store-sync', { reason: reading ? 'store-read-failed' : 'rejected',
         code: ctx.error, ...renewalErrorFields(cause) });
+      if (readRetry?.discovery) cancelReadRetry();
       ctx.state = 'error';
       published();
       ctx.notify();
