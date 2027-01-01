@@ -1489,6 +1489,9 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
       onReply: () => {},
     }));
   });
+  const attToggle = readerRenderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+  assert.equal(attToggle.props['aria-expanded'], false);
+  await act(async () => { attToggle.props.onClick(); });
   const readerText = textOf(readerRenderer.toJSON());
   assert.ok(readerText.includes('Q4.pdf'));
   assert.ok(readerText.includes('4.0 KB'));
@@ -2059,6 +2062,9 @@ test('review-fix UI regression: local attachment cache UI (>25MB allowed, >2GB b
     }));
     await settle();
   });
+  const attToggle2 = readerRenderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+  assert.equal(attToggle2.props['aria-expanded'], false);
+  await act(async () => { attToggle2.props.onClick(); await settle(); });
   const readerText = textOf(readerRenderer.toJSON());
   assert.ok(readerText.includes('下载到本机'), 'TRS >50MB/manualRequired attachment should offer explicit download to local cache');
   assert.equal(readerText.includes('超 25 MB 暂不支持直传'), false, 'retired 25 MB restriction copy must not appear');
@@ -4065,8 +4071,16 @@ test('Reader & AttachmentLightbox distinguish cloud-deleted NOT_FOUND from trans
     assert.ok(banner, 'expected remote-deleted banner');
     const htmlJson = JSON.stringify(renderer.toJSON());
     assert.ok(htmlJson.includes('云端已删除或移动'), 'expected remote-deleted banner text');
-    assert.ok(htmlJson.includes('云端已删除'), 'expected remote-deleted attachment badge');
-    assert.ok(htmlJson.includes('下载失败'), 'expected transient failure attachment badge');
+    const toggleBtn = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    assert.equal(toggleBtn.props['aria-expanded'], false, 'attachments must default collapsed');
+    assert.equal(renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip').length, 0);
+    await act(async () => {
+      toggleBtn.props.onClick();
+      await settle();
+    });
+    const expandedJson = JSON.stringify(renderer.toJSON());
+    assert.ok(expandedJson.includes('云端已删除'), 'expected remote-deleted attachment badge');
+    assert.ok(expandedJson.includes('下载失败'), 'expected transient failure attachment badge');
     const retryButtons = renderer.root.findAllByType('button').filter((b) => buttonText(b.props.children).includes('重试'));
     assert.equal(retryButtons.length, 1, 'only transient failure attachment should render a retry button');
     const goneChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('gone.xlsx'))[0];
@@ -4207,6 +4221,12 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
     });
     const zipBtn = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-zip-btn' });
     assert.ok(buttonText(zipBtn.props.children).includes('打包下载（2）'), 'zip button must include the 2 ready local files and exclude NOT_FOUND');
+    const offlineToggle = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    assert.equal(offlineToggle.props['aria-expanded'], false);
+    await act(async () => {
+      offlineToggle.props.onClick();
+      await settle();
+    });
     const readyChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('ready1.pdf'))[0];
     assert.ok(readyChip.findAllByType('button').length >= 3, 'ready local attachment must stay actionable offline');
     assert.ok(JSON.stringify(renderer.toJSON()).includes('已缓存本机的附件可直接预览与打开'));
@@ -4273,6 +4293,11 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
         onBack() {},
         onReply() {},
       }));
+      await settle();
+    });
+    const liveToggle = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    await act(async () => {
+      liveToggle.props.onClick();
       await settle();
     });
     const openBtn = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('打开'));
@@ -4386,6 +4411,8 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
       }));
       await settle();
     });
+    const raceToggleA = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    await act(async () => { raceToggleA.props.onClick(); await settle(); });
     const openA = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('打开'));
     assert.ok(openA);
     await act(async () => { openA.props.onClick(); await settle(); });
@@ -7379,4 +7406,130 @@ test('Commit F regressions: PriorityRulesPanel string[] protected recipients, To
   assert.ok(triedDraft);
   assert.equal(triedDraft.text.includes('当前邮件主题示例'), false);
   await act(async () => r.unmount());
+});
+
+test('Reader & MailRightPane attachments default collapsed, show summary badges, expand/collapse cleanly, and auto-collapse on message switch', async () => {
+  const docStub = {
+    hidden: false,
+    body: { appendChild() {} },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, style: {}, textContent: '', click() {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub, { fetch: async () => new Response('{}', { status: 404 }) });
+  const makeMsg = (id, status, errorCode = null) => ({
+    id,
+    folderId: '1',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Alice', email: addr('alice') },
+    to: [addr('owner')],
+    cc: [],
+    subject: `附件折叠测试 ${id}`,
+    receivedAt: '2027-01-01T00:00:00.000Z',
+    bodyView: { kind: 'text', text: '正文内容' },
+    hasAttachment: true,
+    attachments: [
+      {
+        id: 'a1',
+        fileName: '周报.docx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        byteSize: 82 * 1024,
+        isInline: false,
+        kind: 'attachment',
+        cache: {
+          status,
+          receivedBytes: status === 'ready' ? 82 * 1024 : 0,
+          totalBytes: 82 * 1024,
+          byteSize: status === 'ready' ? 82 * 1024 : null,
+          sniffedMime: null,
+          errorCode,
+          manualRequired: false,
+          dangerousOpen: false,
+          nativeActionsAvailable: true,
+        },
+      },
+    ],
+  });
+
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.Reader, {
+        message: makeMsg('m_col_1', 'ready'),
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const toggle1 = r.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    assert.equal(toggle1.props['aria-expanded'], false);
+    assert.ok(buttonText(toggle1.props.children).includes('附件（1）'));
+    assert.ok(buttonText(toggle1.props.children).includes('已就绪'));
+    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-attachment-chip').length, 0);
+
+    await act(async () => { toggle1.props.onClick(); await settle(); });
+    assert.equal(r.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' }).props['aria-expanded'], true);
+    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-attachment-chip').length, 1);
+
+    // Switching message auto-collapses attachments and shows failure count badge.
+    await act(async () => {
+      r.update(React.createElement(ui.Reader, {
+        message: makeMsg('m_col_2', 'failed', 'TRANSPORT_UNAVAILABLE'),
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const toggle2 = r.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+    assert.equal(toggle2.props['aria-expanded'], false);
+    assert.ok(buttonText(toggle2.props.children).includes('1 个失败'));
+
+    await act(async () => {
+      r.update(React.createElement(ui.Reader, {
+        message: makeMsg('m_col_3', 'downloading'),
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    assert.ok(buttonText(r.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' }).props.children).includes('下载中 1'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // MailRightPane attachments also default collapsed and toggle cleanly.
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.MailRightPane, {
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: { auth: { state: 'connected' }, capabilities: {} },
+            rightPaneTarget: { messageId: 'm_rp_col', mode: 'read' },
+          }),
+          subscribe: () => () => {},
+          announce() {},
+          refreshBootstrap: async () => {},
+          apiFetch: async () => ({ ok: true, status: 200, data: makeMsg('m_rp_col', 'ready') }),
+        },
+      }));
+      await settle();
+    });
+    const rpToggle = r.root.findByProps({ 'data-testid': 'fmail-right-pane-attachments-toggle' });
+    assert.equal(rpToggle.props['aria-expanded'], false);
+    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-right-pane-attach-chip').length, 0);
+    await act(async () => { rpToggle.props.onClick(); await settle(); });
+    assert.equal(r.root.findByProps({ 'data-testid': 'fmail-right-pane-attachments-toggle' }).props['aria-expanded'], true);
+    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-right-pane-attach-chip').length, 1);
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
 });

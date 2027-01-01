@@ -13400,6 +13400,7 @@ function Reader({
   const hostTheme = useHostTheme();
   const [threadExpanded, setThreadExpanded] = React20.useState(false);
   const [insightExpanded, setInsightExpanded] = React20.useState(false);
+  const [attachmentsExpanded, setAttachmentsExpanded] = React20.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React20.useState(false);
   const [moreOpen, setMoreOpen] = React20.useState(false);
   const moreWrapRef = React20.useRef(null);
@@ -13480,6 +13481,7 @@ function Reader({
     }
     prevThreadIdRef.current = threadId;
     setInsightExpanded(false);
+    setAttachmentsExpanded(false);
     setSnoozeOpen(false);
     setMoreOpen(false);
     setActiveEntity(null);
@@ -13771,6 +13773,18 @@ function Reader({
     return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && previewInfo.previewable;
   }) ?? null : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === "ready").length;
+  const downloadingAttachmentCount = attachments.filter((att) => att.cache?.status === "downloading").length;
+  const remoteDeletedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === "failed" && att.cache?.errorCode === "NOT_FOUND"
+  ).length;
+  const failedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === "failed" && att.cache?.errorCode !== "NOT_FOUND"
+  ).length;
+  const totalAttachmentBytes = attachments.reduce(
+    (sum, att) => sum + (Number.isFinite(Number(att.byteSize)) && Number(att.byteSize) > 0 ? Number(att.byteSize) : 0),
+    0
+  );
+  const totalAttachmentSizeLabel = formatByteSize(totalAttachmentBytes);
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
   const disableWriteActions = isSpam || readOnly;
   const hasNarrowOverflowItems = !disableWriteActions || !isSpam;
@@ -14490,334 +14504,380 @@ function Reader({
         ) })
       ] }) : /* @__PURE__ */ jsx("div", { className: "fmail-reader-stage", "data-host-theme": hostTheme, "data-paper": effectivePaper, "data-spam-locked": isSpam ? "true" : "false", children: /* @__PURE__ */ jsx("pre", { className: "fmail-reader-text", children: message.bodyView.text }) })
     ] }),
-    showAllAttachmentsBar ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-attachments-below", children: /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-bar", "data-spam-locked": isSpam ? "true" : "false", "aria-label": "\u9644\u4EF6\u5217\u8868", children: [
-      /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head", children: [
-        /* @__PURE__ */ jsx("span", { className: "fmail-attachments-title", children: attachments.length > 0 ? `\u9644\u4EF6\uFF08${attachments.length}\uFF09` : "\u9644\u4EF6" }),
-        /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head-actions", children: [
-          isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : !supportsAttachmentDownload ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: readOnly ? allAttachmentsLocalReady ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5C1A\u672A\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u8BF7\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : allAttachmentsLocalReady ? "\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u90AE\u7BB1\u4E0B\u8F7D\u901A\u9053\u6062\u590D\u540E\u83B7\u53D6" : "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B63\u5E38\u9644\u4EF6\u4F1A\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u9884\u89C8\u4E0E\u6253\u5F00\u4EC5\u8BFB\u53D6\u672C\u673A\u526F\u672C" }),
-          firstPreviewableAtt ? /* @__PURE__ */ jsxs(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-compact",
-              "data-testid": "fmail-attachments-preview-all-btn",
-              onClick: () => {
-                if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, firstPreviewableAtt);
-                else setLightboxAttachment(firstPreviewableAtt);
-              },
-              children: [
-                /* @__PURE__ */ jsx(IconEye, { size: 12 }),
-                /* @__PURE__ */ jsx("span", { children: "\u9884\u89C8\u5168\u90E8" })
-              ]
-            }
-          ) : null,
-          canArchiveAll ? /* @__PURE__ */ jsxs(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-compact",
-              "data-testid": "fmail-attachments-zip-btn",
-              disabled: archivingAll,
-              onClick: async () => {
-                if (archivingAll) return;
-                setArchivingAll(true);
-                try {
-                  const out = await downloadAttachmentsArchive({
-                    messageId: message.id,
-                    attachmentIds: archiveEligibleAttachments.map((a) => a.id),
-                    suggestedName: message.subject ? `${message.subject.slice(0, 40)}-\u6253\u5305.zip` : "\u90AE\u4EF6\u9644\u4EF6\u6253\u5305.zip"
-                  });
-                  if (!out.ok) {
-                    onNotify?.(out.message);
-                    void refreshAttachmentsCache();
-                  } else {
-                    onNotify?.(`\u5DF2\u6253\u5305\u4E0B\u8F7D ${archiveEligibleAttachments.length} \u4E2A\u9644\u4EF6`);
-                  }
-                } finally {
-                  setArchivingAll(false);
-                }
-              },
-              children: [
-                /* @__PURE__ */ jsx(IconArchive, { size: 12 }),
-                /* @__PURE__ */ jsx("span", { children: archivingAll ? "\u6B63\u5728\u6253\u5305\u2026" : (() => {
-                  const total = archiveEligibleAttachments.reduce((s, a) => s + (Number.isFinite(Number(a.byteSize)) ? Number(a.byteSize) : 0), 0);
-                  const lbl = formatByteSize(total);
-                  return `\u6253\u5305\u4E0B\u8F7D\uFF08${archiveEligibleAttachments.length}\uFF09${lbl ? ` \xB7 ${lbl}` : ""}`;
-                })() })
-              ]
-            }
-          ) : null
-        ] })
-      ] }),
-      /* @__PURE__ */ jsx("div", { className: "fmail-attachments-list", children: attachments.length > 0 ? attachments.map((att) => {
-        const sizeLabel = formatByteSize(att.byteSize);
-        const previewInfo = classifyAttachmentPreview(att);
-        const cache = att.cache ?? null;
-        const cacheStatus = cache?.status ?? "pending";
-        const isDownloadingLocal = cacheStatus === "downloading";
-        const isReady = cacheStatus === "ready";
-        const isFailed = cacheStatus === "failed";
-        const isRemoteDeletedAtt = isFailed && cache?.errorCode === "NOT_FOUND";
-        const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
-        const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
-        const canAct = (isReady || supportsAttachmentDownload) && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
-        const canPreview = canAct && previewInfo.previewable;
-        const isBusy = downloadingAttId === att.id;
-        const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0 ? Math.min(99, Math.max(0, Math.round(cache.receivedBytes / cache.totalBytes * 100))) : null;
-        const progressLabel = pct !== null ? `\u4E0B\u8F7D\u4E2D ${pct}%` : cache?.receivedBytes ? `\u4E0B\u8F7D\u4E2D ${formatByteSize(cache.receivedBytes)}` : "\u4E0B\u8F7D\u4E2D\u2026";
-        const downloadTitle = exceedsLimit ? "\u8D85\u8FC7 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" : previewInfo.reason === "too_large_for_preview" ? "\u6587\u4EF6\u8F83\u5927\uFF0C\u8BF7\u4FDD\u5B58\u5230\u672C\u673A\u6216\u7528\u7CFB\u7EDF\u9ED8\u8BA4\u5E94\u7528\u6253\u5F00" : previewInfo.reason === "unsupported_type" ? "\u5F53\u524D\u683C\u5F0F\u6682\u4EC5\u652F\u6301\u6253\u5F00\u6216\u53E6\u5B58\u4E3A" : void 0;
-        const updateCache = (nextCache) => {
-          if (!nextCache) return;
-          setCacheOverrides((prev) => {
-            const next = new Map(prev);
-            next.set(att.id, nextCache);
-            return next;
-          });
-        };
-        return /* @__PURE__ */ jsxs(
-          "span",
-          {
-            className: "fmail-attachment-chip",
-            "data-disabled": canAct ? "false" : "true",
-            "data-cache-status": cacheStatus,
-            title: downloadTitle ? `${att.fileName} \xB7 ${downloadTitle}` : att.fileName,
-            children: [
-              /* @__PURE__ */ jsx(IconPaperclip, { size: 12 }),
-              /* @__PURE__ */ jsx("span", { className: "fmail-attachment-name", children: att.fileName }),
-              sizeLabel ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: sizeLabel }) : null,
-              att.kind === "inline" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u5185\u8054" }) : null,
-              att.kind === "trs" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u8D85\u5927" }) : null,
-              isReady ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "ok", children: "\u5DF2\u5C31\u7EEA" }) : null,
-              isDownloadingLocal ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-progress", role: "status", children: progressLabel }) : null,
-              isRemoteDeletedAtt ? /* @__PURE__ */ jsx(
-                "span",
-                {
-                  className: "fmail-badge fmail-attachment-status",
-                  "data-tone": "warn",
-                  title: "\u539F\u90AE\u4EF6\u5DF2\u4ECE\u4E91\u7AEF\u5220\u9664\u4E14\u672C\u673A\u672A\u7F13\u5B58\uFF0C\u65E0\u6CD5\u518D\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D",
-                  children: "\u4E91\u7AEF\u5DF2\u5220\u9664"
-                }
-              ) : isFailed ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: "\u4E0B\u8F7D\u5931\u8D25" }) : null,
-              exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u5355\u6587\u4EF6\u4E0A\u9650\u4E3A 2 GB", children: "\u8D85 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" }) : null,
-              canAct && isDownloadingLocal ? /* @__PURE__ */ jsxs(
+    showAllAttachmentsBar ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-attachments-below", children: /* @__PURE__ */ jsxs(
+      "div",
+      {
+        className: "fmail-attachments-bar",
+        "data-spam-locked": isSpam ? "true" : "false",
+        "data-expanded": attachmentsExpanded ? "true" : "false",
+        "aria-label": "\u9644\u4EF6\u5217\u8868",
+        children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head", children: [
+            /* @__PURE__ */ jsxs(
+              "button",
+              {
+                type: "button",
+                className: "fmail-attachments-toggle",
+                "data-testid": "fmail-attachments-toggle-btn",
+                "aria-expanded": attachmentsExpanded,
+                onClick: () => setAttachmentsExpanded((prev) => !prev),
+                children: [
+                  attachmentsExpanded ? /* @__PURE__ */ jsx(IconChevronUp, { size: 13 }) : /* @__PURE__ */ jsx(IconChevronDown, { size: 13 }),
+                  /* @__PURE__ */ jsx(IconPaperclip, { size: 13 }),
+                  /* @__PURE__ */ jsx("span", { className: "fmail-attachments-title", children: attachments.length > 0 ? `\u9644\u4EF6\uFF08${attachments.length}\uFF09` : "\u9644\u4EF6" }),
+                  totalAttachmentSizeLabel ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: totalAttachmentSizeLabel }) : null,
+                  isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: "\u5DF2\u9501\u5B9A" }) : downloadingAttachmentCount > 0 ? /* @__PURE__ */ jsxs("span", { className: "fmail-attachment-progress", role: "status", children: [
+                    "\u4E0B\u8F7D\u4E2D ",
+                    downloadingAttachmentCount
+                  ] }) : failedAttachmentCount > 0 ? /* @__PURE__ */ jsxs("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: [
+                    failedAttachmentCount,
+                    " \u4E2A\u5931\u8D25"
+                  ] }) : remoteDeletedAttachmentCount > 0 ? /* @__PURE__ */ jsxs("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "warn", children: [
+                    remoteDeletedAttachmentCount,
+                    " \u4E2A\u4E91\u7AEF\u5DF2\u5220\u9664"
+                  ] }) : allAttachmentsLocalReady ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "ok", children: "\u5DF2\u5C31\u7EEA" }) : null,
+                  /* @__PURE__ */ jsx("span", { className: "fmail-attachments-toggle-cue", children: attachmentsExpanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+                ]
+              }
+            ),
+            /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head-actions", children: [
+              isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : null,
+              firstPreviewableAtt ? /* @__PURE__ */ jsxs(
                 "button",
                 {
                   type: "button",
-                  className: "fmail-inline-link fmail-wb-card-title-row",
-                  onClick: async () => {
-                    const out = await cancelAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
-                    if (!out.ok) onNotify?.(out.message);
-                    else updateCache(out.cache);
-                  },
-                  children: [
-                    /* @__PURE__ */ jsx(IconX, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: "\u53D6\u6D88" })
-                  ]
-                }
-              ) : null,
-              canAct && !isDownloadingLocal && !isRemoteDeletedAtt && (isFailed || cache?.manualRequired && !isReady) ? /* @__PURE__ */ jsxs(
-                "button",
-                {
-                  type: "button",
-                  className: "fmail-inline-link fmail-wb-card-title-row",
-                  disabled: isBusy,
-                  onClick: async () => {
-                    const out = await prepareAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
-                    if (!out.ok) {
-                      onNotify?.(out.message);
-                      void refreshAttachmentsCache();
-                    } else {
-                      updateCache(out.cache);
-                    }
-                  },
-                  children: [
-                    /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: isFailed ? "\u91CD\u8BD5" : "\u4E0B\u8F7D\u5230\u672C\u673A" })
-                  ]
-                }
-              ) : null,
-              canPreview ? /* @__PURE__ */ jsxs(
-                "button",
-                {
-                  type: "button",
-                  className: "fmail-inline-link fmail-wb-card-title-row",
+                  className: "fmail-btn fmail-btn-compact",
+                  "data-testid": "fmail-attachments-preview-all-btn",
                   onClick: () => {
-                    if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, att);
-                    else setLightboxAttachment(att);
+                    if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, firstPreviewableAtt);
+                    else setLightboxAttachment(firstPreviewableAtt);
                   },
                   children: [
                     /* @__PURE__ */ jsx(IconEye, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: "\u9884\u89C8" })
+                    /* @__PURE__ */ jsx("span", { children: "\u9884\u89C8\u5168\u90E8" })
                   ]
                 }
               ) : null,
-              canAct && !isDownloadingLocal && nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-                /* @__PURE__ */ jsxs(
-                  "button",
-                  {
-                    type: "button",
-                    className: "fmail-inline-link fmail-wb-card-title-row",
-                    disabled: isBusy,
-                    onClick: async () => {
-                      if (downloadingAttId) return;
-                      if (cache?.dangerousOpen) {
-                        setPendingDangerOpenAtt(att);
-                        return;
-                      }
-                      setDownloadingAttId(att.id);
-                      try {
-                        const outcome = await performAttachmentAction({
-                          store,
-                          messageId: message.id,
-                          attachmentId: att.id,
-                          action: "open"
-                        });
-                        if (!outcome.ok) {
-                          if (outcome.reason === "dangerous-confirm") {
-                            setPendingDangerOpenAtt(att);
-                          } else {
-                            onNotify?.(outcome.message);
-                            void refreshAttachmentsCache();
-                          }
-                        }
-                      } finally {
-                        setDownloadingAttId(null);
-                      }
-                    },
-                    children: [
-                      /* @__PURE__ */ jsx(IconExternalLink, { size: 12 }),
-                      /* @__PURE__ */ jsx("span", { children: "\u6253\u5F00" })
-                    ]
-                  }
-                ),
-                /* @__PURE__ */ jsxs(
-                  "button",
-                  {
-                    type: "button",
-                    className: "fmail-inline-link fmail-wb-card-title-row",
-                    disabled: isBusy,
-                    onClick: async () => {
-                      if (downloadingAttId) return;
-                      setDownloadingAttId(att.id);
-                      try {
-                        const outcome = await performAttachmentAction({
-                          store,
-                          messageId: message.id,
-                          attachmentId: att.id,
-                          action: "reveal"
-                        });
-                        if (!outcome.ok) {
-                          onNotify?.(outcome.message);
-                          void refreshAttachmentsCache();
-                        }
-                      } finally {
-                        setDownloadingAttId(null);
-                      }
-                    },
-                    children: [
-                      /* @__PURE__ */ jsx(IconFolder, { size: 12 }),
-                      /* @__PURE__ */ jsx("span", { children: "\u5B9A\u4F4D" })
-                    ]
-                  }
-                )
-              ] }) : null,
-              canAct && !isDownloadingLocal ? /* @__PURE__ */ jsxs(
+              canArchiveAll ? /* @__PURE__ */ jsxs(
                 "button",
                 {
                   type: "button",
-                  className: "fmail-inline-link fmail-wb-card-title-row",
-                  disabled: isBusy,
-                  title: downloadTitle,
+                  className: "fmail-btn fmail-btn-compact",
+                  "data-testid": "fmail-attachments-zip-btn",
+                  disabled: archivingAll,
                   onClick: async () => {
-                    if (downloadingAttId) return;
-                    setDownloadingAttId(att.id);
+                    if (archivingAll) return;
+                    setArchivingAll(true);
                     try {
-                      if (nativeAvailable) {
+                      const out = await downloadAttachmentsArchive({
+                        messageId: message.id,
+                        attachmentIds: archiveEligibleAttachments.map((a) => a.id),
+                        suggestedName: message.subject ? `${message.subject.slice(0, 40)}-\u6253\u5305.zip` : "\u90AE\u4EF6\u9644\u4EF6\u6253\u5305.zip"
+                      });
+                      if (!out.ok) {
+                        onNotify?.(out.message);
+                        void refreshAttachmentsCache();
+                      } else {
+                        onNotify?.(`\u5DF2\u6253\u5305\u4E0B\u8F7D ${archiveEligibleAttachments.length} \u4E2A\u9644\u4EF6`);
+                      }
+                    } finally {
+                      setArchivingAll(false);
+                    }
+                  },
+                  children: [
+                    /* @__PURE__ */ jsx(IconArchive, { size: 12 }),
+                    /* @__PURE__ */ jsx("span", { children: archivingAll ? "\u6B63\u5728\u6253\u5305\u2026" : (() => {
+                      const total = archiveEligibleAttachments.reduce((s, a) => s + (Number.isFinite(Number(a.byteSize)) ? Number(a.byteSize) : 0), 0);
+                      const lbl = formatByteSize(total);
+                      return `\u6253\u5305\u4E0B\u8F7D\uFF08${archiveEligibleAttachments.length}\uFF09${lbl ? ` \xB7 ${lbl}` : ""}`;
+                    })() })
+                  ]
+                }
+              ) : null
+            ] })
+          ] }),
+          attachmentsExpanded ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+            !isSpam && !isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachments-subhint", children: !supportsAttachmentDownload ? readOnly ? allAttachmentsLocalReady ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5C1A\u672A\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u8BF7\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : allAttachmentsLocalReady ? "\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u90AE\u7BB1\u4E0B\u8F7D\u901A\u9053\u6062\u590D\u540E\u83B7\u53D6" : "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" : "\u6B63\u5E38\u9644\u4EF6\u4F1A\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u9884\u89C8\u4E0E\u6253\u5F00\u4EC5\u8BFB\u53D6\u672C\u673A\u526F\u672C" }) : null,
+            /* @__PURE__ */ jsx("div", { className: "fmail-attachments-list", children: attachments.length > 0 ? attachments.map((att) => {
+              const sizeLabel = formatByteSize(att.byteSize);
+              const previewInfo = classifyAttachmentPreview(att);
+              const cache = att.cache ?? null;
+              const cacheStatus = cache?.status ?? "pending";
+              const isDownloadingLocal = cacheStatus === "downloading";
+              const isReady = cacheStatus === "ready";
+              const isFailed = cacheStatus === "failed";
+              const isRemoteDeletedAtt = isFailed && cache?.errorCode === "NOT_FOUND";
+              const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
+              const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
+              const canAct = (isReady || supportsAttachmentDownload) && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
+              const canPreview = canAct && previewInfo.previewable;
+              const isBusy = downloadingAttId === att.id;
+              const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0 ? Math.min(99, Math.max(0, Math.round(cache.receivedBytes / cache.totalBytes * 100))) : null;
+              const progressLabel = pct !== null ? `\u4E0B\u8F7D\u4E2D ${pct}%` : cache?.receivedBytes ? `\u4E0B\u8F7D\u4E2D ${formatByteSize(cache.receivedBytes)}` : "\u4E0B\u8F7D\u4E2D\u2026";
+              const downloadTitle = exceedsLimit ? "\u8D85\u8FC7 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" : previewInfo.reason === "too_large_for_preview" ? "\u6587\u4EF6\u8F83\u5927\uFF0C\u8BF7\u4FDD\u5B58\u5230\u672C\u673A\u6216\u7528\u7CFB\u7EDF\u9ED8\u8BA4\u5E94\u7528\u6253\u5F00" : previewInfo.reason === "unsupported_type" ? "\u5F53\u524D\u683C\u5F0F\u6682\u4EC5\u652F\u6301\u6253\u5F00\u6216\u53E6\u5B58\u4E3A" : void 0;
+              const updateCache = (nextCache) => {
+                if (!nextCache) return;
+                setCacheOverrides((prev) => {
+                  const next = new Map(prev);
+                  next.set(att.id, nextCache);
+                  return next;
+                });
+              };
+              return /* @__PURE__ */ jsxs(
+                "span",
+                {
+                  className: "fmail-attachment-chip",
+                  "data-disabled": canAct ? "false" : "true",
+                  "data-cache-status": cacheStatus,
+                  title: downloadTitle ? `${att.fileName} \xB7 ${downloadTitle}` : att.fileName,
+                  children: [
+                    /* @__PURE__ */ jsx(IconPaperclip, { size: 12 }),
+                    /* @__PURE__ */ jsx("span", { className: "fmail-attachment-name", children: att.fileName }),
+                    sizeLabel ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: sizeLabel }) : null,
+                    att.kind === "inline" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u5185\u8054" }) : null,
+                    att.kind === "trs" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u8D85\u5927" }) : null,
+                    isReady ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "ok", children: "\u5DF2\u5C31\u7EEA" }) : null,
+                    isDownloadingLocal ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-progress", role: "status", children: progressLabel }) : null,
+                    isRemoteDeletedAtt ? /* @__PURE__ */ jsx(
+                      "span",
+                      {
+                        className: "fmail-badge fmail-attachment-status",
+                        "data-tone": "warn",
+                        title: "\u539F\u90AE\u4EF6\u5DF2\u4ECE\u4E91\u7AEF\u5220\u9664\u4E14\u672C\u673A\u672A\u7F13\u5B58\uFF0C\u65E0\u6CD5\u518D\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D",
+                        children: "\u4E91\u7AEF\u5DF2\u5220\u9664"
+                      }
+                    ) : isFailed ? /* @__PURE__ */ jsx(
+                      "span",
+                      {
+                        className: "fmail-badge fmail-attachment-status",
+                        "data-tone": "danger",
+                        title: cache?.errorCode === "INVALID_INPUT" ? "\u6587\u4EF6\u8D85\u51FA\u5355\u6587\u4EF6\u5927\u5C0F\u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236" : "\u4E0B\u8F7D\u6682\u672A\u6210\u529F\uFF0C\u8BF7\u70B9\u51FB\u91CD\u8BD5",
+                        children: "\u4E0B\u8F7D\u5931\u8D25"
+                      }
+                    ) : null,
+                    exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u5355\u6587\u4EF6\u4E0A\u9650\u4E3A 2 GB", children: "\u8D85 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" }) : null,
+                    canAct && isDownloadingLocal ? /* @__PURE__ */ jsxs(
+                      "button",
+                      {
+                        type: "button",
+                        className: "fmail-inline-link fmail-wb-card-title-row",
+                        onClick: async () => {
+                          const out = await cancelAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                          if (!out.ok) onNotify?.(out.message);
+                          else updateCache(out.cache);
+                        },
+                        children: [
+                          /* @__PURE__ */ jsx(IconX, { size: 12 }),
+                          /* @__PURE__ */ jsx("span", { children: "\u53D6\u6D88" })
+                        ]
+                      }
+                    ) : null,
+                    canAct && !isDownloadingLocal && !isRemoteDeletedAtt && (isFailed || cache?.manualRequired && !isReady) ? /* @__PURE__ */ jsxs(
+                      "button",
+                      {
+                        type: "button",
+                        className: "fmail-inline-link fmail-wb-card-title-row",
+                        disabled: isBusy,
+                        onClick: async () => {
+                          const out = await prepareAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                          if (!out.ok) {
+                            onNotify?.(out.message);
+                            void refreshAttachmentsCache();
+                          } else {
+                            updateCache(out.cache);
+                          }
+                        },
+                        children: [
+                          /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
+                          /* @__PURE__ */ jsx("span", { children: isFailed ? "\u91CD\u8BD5" : "\u4E0B\u8F7D\u5230\u672C\u673A" })
+                        ]
+                      }
+                    ) : null,
+                    canPreview ? /* @__PURE__ */ jsxs(
+                      "button",
+                      {
+                        type: "button",
+                        className: "fmail-inline-link fmail-wb-card-title-row",
+                        onClick: () => {
+                          if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, att);
+                          else setLightboxAttachment(att);
+                        },
+                        children: [
+                          /* @__PURE__ */ jsx(IconEye, { size: 12 }),
+                          /* @__PURE__ */ jsx("span", { children: "\u9884\u89C8" })
+                        ]
+                      }
+                    ) : null,
+                    canAct && !isDownloadingLocal && nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+                      /* @__PURE__ */ jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          className: "fmail-inline-link fmail-wb-card-title-row",
+                          disabled: isBusy,
+                          onClick: async () => {
+                            if (downloadingAttId) return;
+                            if (cache?.dangerousOpen) {
+                              setPendingDangerOpenAtt(att);
+                              return;
+                            }
+                            setDownloadingAttId(att.id);
+                            try {
+                              const outcome = await performAttachmentAction({
+                                store,
+                                messageId: message.id,
+                                attachmentId: att.id,
+                                action: "open"
+                              });
+                              if (!outcome.ok) {
+                                if (outcome.reason === "dangerous-confirm") {
+                                  setPendingDangerOpenAtt(att);
+                                } else {
+                                  onNotify?.(outcome.message);
+                                  void refreshAttachmentsCache();
+                                }
+                              }
+                            } finally {
+                              setDownloadingAttId(null);
+                            }
+                          },
+                          children: [
+                            /* @__PURE__ */ jsx(IconExternalLink, { size: 12 }),
+                            /* @__PURE__ */ jsx("span", { children: "\u6253\u5F00" })
+                          ]
+                        }
+                      ),
+                      /* @__PURE__ */ jsxs(
+                        "button",
+                        {
+                          type: "button",
+                          className: "fmail-inline-link fmail-wb-card-title-row",
+                          disabled: isBusy,
+                          onClick: async () => {
+                            if (downloadingAttId) return;
+                            setDownloadingAttId(att.id);
+                            try {
+                              const outcome = await performAttachmentAction({
+                                store,
+                                messageId: message.id,
+                                attachmentId: att.id,
+                                action: "reveal"
+                              });
+                              if (!outcome.ok) {
+                                onNotify?.(outcome.message);
+                                void refreshAttachmentsCache();
+                              }
+                            } finally {
+                              setDownloadingAttId(null);
+                            }
+                          },
+                          children: [
+                            /* @__PURE__ */ jsx(IconFolder, { size: 12 }),
+                            /* @__PURE__ */ jsx("span", { children: "\u5B9A\u4F4D" })
+                          ]
+                        }
+                      )
+                    ] }) : null,
+                    canAct && !isDownloadingLocal ? /* @__PURE__ */ jsxs(
+                      "button",
+                      {
+                        type: "button",
+                        className: "fmail-inline-link fmail-wb-card-title-row",
+                        disabled: isBusy,
+                        title: downloadTitle,
+                        onClick: async () => {
+                          if (downloadingAttId) return;
+                          setDownloadingAttId(att.id);
+                          try {
+                            if (nativeAvailable) {
+                              const outcome = await performAttachmentAction({
+                                store,
+                                messageId: message.id,
+                                attachmentId: att.id,
+                                action: "save-as"
+                              });
+                              if (!outcome.ok) {
+                                onNotify?.(outcome.message);
+                                void refreshAttachmentsCache();
+                              } else if (!outcome.cancelled) {
+                                onNotify?.("\u9644\u4EF6\u5DF2\u4FDD\u5B58\u5230\u672C\u673A");
+                              }
+                            } else {
+                              const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
+                              if (!outcome.ok) {
+                                onNotify?.(outcome.message);
+                                void refreshAttachmentsCache();
+                              }
+                            }
+                          } finally {
+                            setDownloadingAttId(null);
+                          }
+                        },
+                        children: [
+                          /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
+                          /* @__PURE__ */ jsx("span", { children: isBusy ? "\u5904\u7406\u4E2D\u2026" : nativeAvailable ? "\u53E6\u5B58\u4E3A" : "\u4E0B\u8F7D" })
+                        ]
+                      }
+                    ) : null
+                  ]
+                },
+                att.id
+              );
+            }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: "\u6B64\u90AE\u4EF6\u5305\u542B\u9644\u4EF6" }) }),
+            pendingDangerOpenAtt ? /* @__PURE__ */ jsxs("div", { className: "fmail-attachment-danger-confirm", role: "alert", "data-testid": "fmail-danger-open-confirm", children: [
+              /* @__PURE__ */ jsxs("span", { children: [
+                "\u300C",
+                pendingDangerOpenAtt.fileName,
+                "\u300D\u4E3A\u53EF\u6267\u884C\u7A0B\u5E8F\u6216\u811A\u672C\u6587\u4EF6\uFF0C\u6253\u5F00\u540E\u53EF\u80FD\u8FD0\u884C\u4EE3\u7801\u3002\u8BF7\u786E\u8BA4\u6765\u6E90\u53EF\u4FE1\u540E\u518D\u7EE7\u7EED\u3002"
+              ] }),
+              /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
+                /* @__PURE__ */ jsx(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-btn fmail-btn-compact",
+                    "data-variant": "danger",
+                    disabled: downloadingAttId === pendingDangerOpenAtt.id,
+                    onClick: async () => {
+                      const target = pendingDangerOpenAtt;
+                      setDownloadingAttId(target.id);
+                      try {
                         const outcome = await performAttachmentAction({
                           store,
                           messageId: message.id,
-                          attachmentId: att.id,
-                          action: "save-as"
+                          attachmentId: target.id,
+                          action: "open",
+                          confirmDangerous: true
                         });
                         if (!outcome.ok) {
                           onNotify?.(outcome.message);
                           void refreshAttachmentsCache();
-                        } else if (!outcome.cancelled) {
-                          onNotify?.("\u9644\u4EF6\u5DF2\u4FDD\u5B58\u5230\u672C\u673A");
+                          if (outcome.code === "NOT_FOUND") setPendingDangerOpenAtt(null);
+                        } else {
+                          setPendingDangerOpenAtt(null);
                         }
-                      } else {
-                        const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
-                        if (!outcome.ok) {
-                          onNotify?.(outcome.message);
-                          void refreshAttachmentsCache();
-                        }
+                      } finally {
+                        setDownloadingAttId(null);
                       }
-                    } finally {
-                      setDownloadingAttId(null);
-                    }
-                  },
-                  children: [
-                    /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: isBusy ? "\u5904\u7406\u4E2D\u2026" : nativeAvailable ? "\u53E6\u5B58\u4E3A" : "\u4E0B\u8F7D" })
-                  ]
-                }
-              ) : null
-            ]
-          },
-          att.id
-        );
-      }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: "\u6B64\u90AE\u4EF6\u5305\u542B\u9644\u4EF6" }) }),
-      pendingDangerOpenAtt ? /* @__PURE__ */ jsxs("div", { className: "fmail-attachment-danger-confirm", role: "alert", "data-testid": "fmail-danger-open-confirm", children: [
-        /* @__PURE__ */ jsxs("span", { children: [
-          "\u300C",
-          pendingDangerOpenAtt.fileName,
-          "\u300D\u4E3A\u53EF\u6267\u884C\u7A0B\u5E8F\u6216\u811A\u672C\u6587\u4EF6\uFF0C\u6253\u5F00\u540E\u53EF\u80FD\u8FD0\u884C\u4EE3\u7801\u3002\u8BF7\u786E\u8BA4\u6765\u6E90\u53EF\u4FE1\u540E\u518D\u7EE7\u7EED\u3002"
-        ] }),
-        /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
-          /* @__PURE__ */ jsx(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-compact",
-              "data-variant": "danger",
-              disabled: downloadingAttId === pendingDangerOpenAtt.id,
-              onClick: async () => {
-                const target = pendingDangerOpenAtt;
-                setDownloadingAttId(target.id);
-                try {
-                  const outcome = await performAttachmentAction({
-                    store,
-                    messageId: message.id,
-                    attachmentId: target.id,
-                    action: "open",
-                    confirmDangerous: true
-                  });
-                  if (!outcome.ok) {
-                    onNotify?.(outcome.message);
-                    void refreshAttachmentsCache();
-                    if (outcome.code === "NOT_FOUND") setPendingDangerOpenAtt(null);
-                  } else {
-                    setPendingDangerOpenAtt(null);
+                    },
+                    children: "\u786E\u8BA4\u6253\u5F00"
                   }
-                } finally {
-                  setDownloadingAttId(null);
-                }
-              },
-              children: "\u786E\u8BA4\u6253\u5F00"
-            }
-          ),
-          /* @__PURE__ */ jsx(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-compact",
-              onClick: () => setPendingDangerOpenAtt(null),
-              children: "\u53D6\u6D88"
-            }
-          )
-        ] })
-      ] }) : null
-    ] }) }) : null,
+                ),
+                /* @__PURE__ */ jsx(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-btn fmail-btn-compact",
+                    onClick: () => setPendingDangerOpenAtt(null),
+                    children: "\u53D6\u6D88"
+                  }
+                )
+              ] })
+            ] }) : null
+          ] }) : null
+        ]
+      }
+    ) }) : null,
     !isSpam && !isUnknown && !disableWriteActions && onQuickReplyDraft ? /* @__PURE__ */ jsxs(
       "form",
       {
@@ -23358,6 +23418,7 @@ function MailRightPane({ store, sessionId = null }) {
   const [replyOpen, setReplyOpen] = React34.useState(false);
   const [replyDraft, setReplyDraft] = React34.useState(null);
   const [replyText, setReplyText] = React34.useState("");
+  const [attachmentsExpanded, setAttachmentsExpanded] = React34.useState(false);
   const [prefillBadge, setPrefillBadge] = React34.useState(false);
   const [saving, setSaving] = React34.useState(false);
   const [submitting, setSubmitting] = React34.useState(false);
@@ -23421,6 +23482,7 @@ function MailRightPane({ store, sessionId = null }) {
     setDetail(null);
     setReplyDraft(null);
     setReplyText("");
+    setAttachmentsExpanded(false);
     replyBaseQuoteRef.current = "";
     setConfirmation(null);
     setNotice("");
@@ -23442,6 +23504,9 @@ function MailRightPane({ store, sessionId = null }) {
   }, [store]);
   const loadedMsgIdRef = React34.useRef(null);
   const prevSessionIdRef = React34.useRef(sessionId);
+  React34.useEffect(() => {
+    setAttachmentsExpanded(false);
+  }, [detail?.id]);
   React34.useEffect(() => {
     if (confirmation) confirmCancelRef.current?.focus?.();
   }, [confirmation]);
@@ -24120,11 +24185,37 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
             /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: [formatTime(detail.receivedAt), formatCcSummary(detail.cc) ? `\u6284\u9001\uFF1A${formatCcSummary(detail.cc)}` : ""].filter(Boolean).join(" \xB7 ") })
           ] })
         ] }),
-        Array.isArray(detail.attachments) && detail.attachments.length > 0 ? /* @__PURE__ */ jsx("div", { className: "fmail-right-pane-attach-row", "aria-label": "\u9644\u4EF6\u5217\u8868", children: detail.attachments.filter((att) => !att.isInline).slice(0, 6).map((att) => /* @__PURE__ */ jsxs("span", { className: "fmail-right-pane-attach-chip", title: att.fileName, children: [
-          /* @__PURE__ */ jsx(IconPaperclip, { size: 11 }),
-          /* @__PURE__ */ jsx("span", { children: att.fileName }),
-          att.byteSize > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatByteSize2(att.byteSize) }) : null
-        ] }, att.id)) }) : null
+        (() => {
+          const nonInlineAttachments = Array.isArray(detail.attachments) ? detail.attachments.filter((att) => !att.isInline) : [];
+          if (nonInlineAttachments.length === 0) return null;
+          return /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+            /* @__PURE__ */ jsxs(
+              "button",
+              {
+                type: "button",
+                className: "fmail-right-pane-attach-toggle",
+                "data-testid": "fmail-right-pane-attachments-toggle",
+                "aria-expanded": attachmentsExpanded,
+                onClick: () => setAttachmentsExpanded((prev) => !prev),
+                children: [
+                  attachmentsExpanded ? /* @__PURE__ */ jsx(IconChevronUp, { size: 11 }) : /* @__PURE__ */ jsx(IconChevronDown, { size: 11 }),
+                  /* @__PURE__ */ jsx(IconPaperclip, { size: 11 }),
+                  /* @__PURE__ */ jsxs("span", { children: [
+                    "\u9644\u4EF6\uFF08",
+                    nonInlineAttachments.length,
+                    "\uFF09"
+                  ] }),
+                  /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: attachmentsExpanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+                ]
+              }
+            ),
+            attachmentsExpanded ? /* @__PURE__ */ jsx("div", { className: "fmail-right-pane-attach-row", "aria-label": "\u9644\u4EF6\u5217\u8868", children: nonInlineAttachments.slice(0, 6).map((att) => /* @__PURE__ */ jsxs("span", { className: "fmail-right-pane-attach-chip", title: att.fileName, children: [
+              /* @__PURE__ */ jsx(IconPaperclip, { size: 11 }),
+              /* @__PURE__ */ jsx("span", { children: att.fileName }),
+              att.byteSize > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatByteSize2(att.byteSize) }) : null
+            ] }, att.id)) }) : null
+          ] });
+        })()
       ] }),
       isLocalReadOnly ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-right-pane-readonly-bar", children: /* @__PURE__ */ jsx("span", { children: "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u53EF\u67E5\u9605\u5DF2\u7F13\u5B58\u90AE\u4EF6\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u540E\u6062\u590D\u56DE\u590D\u4E0E\u5173\u8054\u64CD\u4F5C\u3002" }) }) : null,
       /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
@@ -29330,6 +29421,48 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
   background: var(--fmail-surface-subtle);
 }
 
+.fmail-root .fmail-attachments-bar[data-expanded="false"] {
+  padding: 6px 12px;
+}
+
+.fmail-root .fmail-attachments-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px 2px 2px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: var(--fmail-radius-xs);
+  background: transparent;
+  color: var(--fmail-text);
+  font: var(--fmail-font-meta);
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-attachments-toggle:hover {
+    background: var(--fmail-hover);
+  }
+}
+
+.fmail-root .fmail-attachments-toggle:focus-visible {
+  outline: var(--fmail-focus-width) solid var(--fmail-accent);
+  outline-offset: 1px;
+}
+
+.fmail-root .fmail-attachments-toggle-cue {
+  color: var(--fmail-accent-fg);
+  font: var(--fmail-font-caption);
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-attachments-subhint {
+  padding-top: 2px;
+}
+
 .fmail-root .fmail-attachments-head {
   display: flex;
   align-items: center;
@@ -29399,6 +29532,12 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
 .fmail-root .fmail-attachment-status[data-tone="danger"] {
   background: var(--fmail-danger-bg);
   color: var(--fmail-danger-text);
+  border-color: transparent;
+}
+
+.fmail-root .fmail-attachment-status[data-tone="warn"] {
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
   border-color: transparent;
 }
 
@@ -31362,6 +31501,32 @@ var workbench_default = `/* Scoped workbench styles for triage, priority badges,
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.fmail-right-pane-attach-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-strong-11);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .fmail-right-pane-attach-toggle:hover {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.fmail-right-pane-attach-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 
 .fmail-right-pane-attach-row {

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
-import { EmptyReaderIllustration, IconMail, IconPaperclip, IconSend, IconSparkles, IconX } from './icons.tsx';
+import { EmptyReaderIllustration, IconChevronDown, IconChevronUp, IconMail, IconPaperclip, IconSend, IconSparkles, IconX } from './icons.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { decodeHtmlEntities } from './text-utils.ts';
 import {
@@ -98,6 +98,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const [replyOpen, setReplyOpen] = React.useState(false);
   const [replyDraft, setReplyDraft] = React.useState<DraftSnapshot | null>(null);
   const [replyText, setReplyText] = React.useState('');
+  const [attachmentsExpanded, setAttachmentsExpanded] = React.useState(false);
   const [prefillBadge, setPrefillBadge] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
@@ -185,6 +186,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
     setDetail(null);
     setReplyDraft(null);
     setReplyText('');
+    setAttachmentsExpanded(false);
     replyBaseQuoteRef.current = '';
     setConfirmation(null);
     setNotice('');
@@ -214,6 +216,10 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const prevSessionIdRef = React.useRef<string | null | undefined>(sessionId);
 
   // Default focus on Cancel button whenever a C3 confirmation challenge opens.
+  React.useEffect(() => {
+    setAttachmentsExpanded(false);
+  }, [detail?.id]);
+
   React.useEffect(() => {
     if (confirmation) confirmCancelRef.current?.focus?.();
   }, [confirmation]);
@@ -979,17 +985,39 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                 </span>
               </div>
             </div>
-            {Array.isArray(detail.attachments) && detail.attachments.length > 0 ? (
-              <div className="fmail-right-pane-attach-row" aria-label="附件列表">
-                {detail.attachments.filter((att) => !att.isInline).slice(0, 6).map((att) => (
-                  <span key={att.id} className="fmail-right-pane-attach-chip" title={att.fileName}>
+            {(() => {
+              const nonInlineAttachments = Array.isArray(detail.attachments)
+                ? detail.attachments.filter((att) => !att.isInline)
+                : [];
+              if (nonInlineAttachments.length === 0) return null;
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="fmail-right-pane-attach-toggle"
+                    data-testid="fmail-right-pane-attachments-toggle"
+                    aria-expanded={attachmentsExpanded}
+                    onClick={() => setAttachmentsExpanded((prev) => !prev)}
+                  >
+                    {attachmentsExpanded ? <IconChevronUp size={11} /> : <IconChevronDown size={11} />}
                     <IconPaperclip size={11} />
-                    <span>{att.fileName}</span>
-                    {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize)}</span> : null}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+                    <span>附件（{nonInlineAttachments.length}）</span>
+                    <span className="fmail-wb-item-meta">{attachmentsExpanded ? '收起' : '展开'}</span>
+                  </button>
+                  {attachmentsExpanded ? (
+                    <div className="fmail-right-pane-attach-row" aria-label="附件列表">
+                      {nonInlineAttachments.slice(0, 6).map((att) => (
+                        <span key={att.id} className="fmail-right-pane-attach-chip" title={att.fileName}>
+                          <IconPaperclip size={11} />
+                          <span>{att.fileName}</span>
+                          {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize)}</span> : null}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
           </div>
 
           {isLocalReadOnly ? (

@@ -1500,6 +1500,32 @@
   min-width: 0;
 }
 
+.fmail-right-pane-attach-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-strong-11);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .fmail-right-pane-attach-toggle:hover {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.fmail-right-pane-attach-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
 .fmail-right-pane-attach-row {
   display: flex;
   flex-wrap: wrap;

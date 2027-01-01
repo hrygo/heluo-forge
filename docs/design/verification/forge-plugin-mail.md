@@ -13,7 +13,7 @@
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `272/272` 通过（`0` 失败，`0` 跳过） | 含 F1–F8 专项回归（`dsh-native-f1-f8.test.mjs`、`migrations.test.mjs` 31 张 `STRICT` 表、`briefing-schedule.test.mjs`、`client-shape.test.mjs`、`local-attachment-store.test.mjs`、`ux-alignment-regressions.test.mjs` 与 `appliedFilters` lossless-JSON 守卫） |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `275/275` 通过（`0` 失败，`0` 跳过） | 含 F1–F8 专项回归及附件默认折叠/OOXML 下载修复回归（`host-coremail.test.mjs`、`local-attachment-store.test.mjs`、`ui-regressions.test.mjs`、`ui-phase3-parity.test.mjs`、`design-tokens.test.mjs`） |
 | 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、跨包高危扩展名漂移守卫与 M0-B 探针脚本 |
 | 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | `2 generated files match source`，TypeScript 零错误，验证 `@heluo/forge-ui` 调整零破坏 |
 | 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败 |
@@ -28,6 +28,14 @@
 - 轻微观察项：Toast 激活期间在 480px 预览台折行开发栏下会与第二行重叠，且短时覆盖抽屉副标签行，不遮挡 `晨报与规划` 标题与正文操作。
 - 本机模拟 IAM（`run-installed-mock-iam.mjs`）仅用于核验桌面测试包与模拟网关交互链路，未携带真实企业 `plugin.mail.webmailUrl` / `plugin.mail.emailDomain`。
 - **证据边界**：上述本地模拟预览与模拟 IAM 记录**不替代**真实企业 IAM、真实 Coremail XT5 或真实桌面宿主实机验收。
+
+## 附件默认折叠与 Coremail 下载根因修复（2027-01-01）
+
+- **根因 1（主因，直接导致 `.docx`/`.xlsx`/`.pptx` 必然下载失败）**：`packages/forge-plugin-mail/src/transport/host-coremail.mjs` 原先用 `status === 202 || ctLower.includes('xml')` 一刀切拦截响应头，而所有 OOXML Office 文档 MIME（如 `application/vnd.openxmlformats-officedocument.wordprocessingml.document`）与 `image/svg+xml`、合法 `.xml` 附件均含 `xml` 子串，导致下载完成或收到头后即删临时 `.part` 并报 `下载失败`。现已改为精确匹配 `text/xml` / `application/xml` 且非附件 `Content-Disposition` 且命中 Coremail XML 错误信封才拦截，同时补齐 RFC 5987 `filename*=` 识别与 JSON 错误码收窄（仅拦截 `FA_`/`S_` 前缀或已知会话/未找到码，避免误杀业务 `.json` 附件）。
+- **根因 2（可靠性）**：为 `mbox-data` 可重试瞬时故障（`429`/`5xx`/`HTTP_NETWORK_ERROR`/`HTTP_TIMEOUT`）补齐同会话 `mbox:getMessageData` 回退与有界退避重试（默认 `[400, 1000] ms`，可经 `AbortSignal` 即时中断），不重试会话失效、未找到或超限错误。
+- **根因 3（文件名与重试状态机）**：`packages/forge-plugin-mail/src/domain/attachment-store.mjs` 将 `sanitizeCacheFileName` 由 UTF-16 120 字符改为按 Unicode 码点限 **UTF-8 180 字节**（保留扩展名并剥离尾部点/空格），规避长中文附件触发 `ENAMETOOLONG`；`prepareAttachment({ wait: false })` 在入队前同步将 `pending`/`failed` 置为 `downloading` 并清空 `error_code`（消除点「重试」仍返回旧 `failed` 导致界面卡死）；`recoverOnStartup()` 自动将瞬时 `TRANSPORT_UNAVAILABLE`（及空错误码）的 `failed` 行复位为 `pending`（保留 `NOT_FOUND` 与 `INVALID_INPUT`）。
+- **默认折叠交互**：`Reader.tsx` 与 `MailRightPane.tsx` 附件栏默认收起（`aria-expanded="false"`），折叠态单行展示图标、数量、总体积、聚合状态徽标（`已锁定`/`下载中 N`/`N 个失败`/`N 个云端已删除`/`已就绪`）及 `展开`/`收起` 提示，并保留 `预览全部`/`打包下载`；切换邮件自动收起；新增 `:hover` 规则均包裹于 `@media (hover: hover)` 并复用现有设计 token。
+- **验证证据**：本地预览台 `http://127.0.0.1:4179/` 亮/暗双主题、`480px` 窄屏、展开/收起及切信自动收起全部通过（`0` 控制台错误、`0` 页面错误）；真实企业 Coremail XT5 下载 `.docx`/`.xlsx`/`.pptx` 及桌面壳 `.app` 原生文件动作仍需在重打安装包后实机复验。
 
 ## F1–F8 原生融合整改与 DSH `0.4.0-rc.2` 隔离实机验收（2027-01-01）
 

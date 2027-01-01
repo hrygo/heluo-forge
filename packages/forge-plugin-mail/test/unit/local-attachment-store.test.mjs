@@ -866,3 +866,77 @@ test('attachment-store: performNativeFileAction enforces IAM before DB side effe
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test('attachment-store regression: long Chinese filename UTF-8 bound, immediate downloading on retry, and startup auto-heal of transient failures', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-reg-'));
+  const db = openMailDatabase(':memory:');
+  let releaseDownload = null;
+  const gate = new Promise((resolve) => { releaseDownload = resolve; });
+  const transport = createFakeTransport({ supportsNativeFileActions: true });
+  const origDownload = transport.downloadAttachmentToFile.bind(transport);
+  transport.downloadAttachmentToFile = async (input) => {
+    if (input.attachmentId === 'slow_retry') {
+      await gate;
+    }
+    return origDownload(input);
+  };
+  const store = createAttachmentStore({ db, getTransport: () => transport, isIamActive: () => true, rootDir, maxConcurrency: 1 });
+  try {
+    seedAccount(db, 'acc_reg');
+    const longZhName = `${'示例企业智能助手建设周报项目材料汇总'.repeat(6)}.docx`;
+    const dotSpaceName = '周报文档.docx . . ';
+    const attLong = { id: 'long1', fileName: longZhName, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 8, kind: 'attachment', isInline: false };
+    const attDot = { id: 'dot1', fileName: dotSpaceName, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 8, kind: 'attachment', isInline: false };
+    const attRetry = { id: 'slow_retry', fileName: 'retry.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 8, kind: 'attachment', isInline: false };
+    const attGone = { id: 'gone1', fileName: 'gone.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 8, kind: 'attachment', isInline: false };
+    const attBig = { id: 'big1', fileName: 'big.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 8, kind: 'attachment', isInline: false };
+    seedMsg(db, { accountId: 'acc_reg', messageId: 'm_reg', seq: 1, serverMid: 'sm_reg', attachments: [attLong, attDot, attRetry, attGone, attBig] });
+    transport.seedAttachmentBytes('acc_reg', 'sm_reg', 'long1', { buffer: Buffer.from('PK\x03\x04abcd'), contentType: attLong.mimeType });
+    transport.seedAttachmentBytes('acc_reg', 'sm_reg', 'dot1', { buffer: Buffer.from('PK\x03\x04wxyz'), contentType: attDot.mimeType });
+    transport.seedAttachmentBytes('acc_reg', 'sm_reg', 'slow_retry', { buffer: Buffer.from('PK\x03\x041234'), contentType: attRetry.mimeType });
+
+    // 1. Long Chinese filename fits safely inside 255-byte filesystem limit and preserves .docx.
+    const savedLong = await store.prepareAttachment({ accountId: 'acc_reg', messageId: 'm_reg', attachmentId: 'long1' });
+    assert.equal(savedLong.ready, true);
+    const savedBase = savedLong.relPath.split('/').pop();
+    assert.ok(Buffer.byteLength(savedBase, 'utf8') <= 215, `expected <=215 UTF-8 bytes, got ${Buffer.byteLength(savedBase, 'utf8')}`);
+    assert.ok(savedBase.endsWith('.docx'), 'must preserve .docx extension');
+    assert.equal(existsSync(savedLong.absPath), true);
+
+    const savedDot = await store.prepareAttachment({ accountId: 'acc_reg', messageId: 'm_reg', attachmentId: 'dot1' });
+    assert.equal(savedDot.ready, true);
+    assert.ok(!savedDot.relPath.endsWith('.') && !savedDot.relPath.endsWith(' '), 'must strip trailing dots and spaces');
+
+    // 2. recoverOnStartup resets transient TRANSPORT_UNAVAILABLE & NULL failures while preserving NOT_FOUND & INVALID_INPUT.
+    db.prepare(
+      `INSERT INTO mail_attachment_cache (account_id, message_id, attachment_id, kind, file_name, declared_mime, declared_size, status, received_bytes, error_code, created_at, updated_at)
+       VALUES
+         ('acc_reg', 'm_reg', 'slow_retry', 'attachment', 'retry.docx', 'application/octet-stream', 8, 'failed', 0, 'TRANSPORT_UNAVAILABLE', '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z'),
+         ('acc_reg', 'm_reg', 'gone1', 'attachment', 'gone.docx', 'application/octet-stream', 8, 'failed', 0, 'NOT_FOUND', '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z'),
+         ('acc_reg', 'm_reg', 'big1', 'attachment', 'big.docx', 'application/octet-stream', 8, 'failed', 0, 'INVALID_INPUT', '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z')`,
+    ).run();
+    store.recoverOnStartup();
+    const rowRetryAfterRecover = db.prepare("SELECT status, error_code FROM mail_attachment_cache WHERE account_id = 'acc_reg' AND message_id = 'm_reg' AND attachment_id = 'slow_retry'").get();
+    const rowGoneAfterRecover = db.prepare("SELECT status, error_code FROM mail_attachment_cache WHERE account_id = 'acc_reg' AND message_id = 'm_reg' AND attachment_id = 'gone1'").get();
+    const rowBigAfterRecover = db.prepare("SELECT status, error_code FROM mail_attachment_cache WHERE account_id = 'acc_reg' AND message_id = 'm_reg' AND attachment_id = 'big1'").get();
+    assert.deepEqual({ ...rowRetryAfterRecover }, { status: 'pending', error_code: null });
+    assert.deepEqual({ ...rowGoneAfterRecover }, { status: 'failed', error_code: 'NOT_FOUND' });
+    assert.deepEqual({ ...rowBigAfterRecover }, { status: 'failed', error_code: 'INVALID_INPUT' });
+
+    // 3. prepareAttachment({ wait: false }) on a failed row synchronously returns downloading & clears errorCode.
+    db.prepare("UPDATE mail_attachment_cache SET status = 'failed', error_code = 'TRANSPORT_UNAVAILABLE' WHERE account_id = 'acc_reg' AND message_id = 'm_reg' AND attachment_id = 'slow_retry'").run();
+    const prep = await store.prepareAttachment({ accountId: 'acc_reg', messageId: 'm_reg', attachmentId: 'slow_retry', wait: false });
+    assert.equal(prep.ready, false);
+    assert.equal(prep.cache.status, 'downloading');
+    assert.equal(prep.cache.errorCode, null);
+    releaseDownload();
+    await new Promise((r) => setTimeout(r, 40));
+    const rowFinal = db.prepare("SELECT status, error_code FROM mail_attachment_cache WHERE account_id = 'acc_reg' AND message_id = 'm_reg' AND attachment_id = 'slow_retry'").get();
+    assert.deepEqual({ ...rowFinal }, { status: 'ready', error_code: null });
+  } finally {
+    releaseDownload?.();
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

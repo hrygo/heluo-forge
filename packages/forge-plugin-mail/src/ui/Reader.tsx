@@ -514,6 +514,7 @@ export function Reader({
   const hostTheme = useHostTheme();
   const [threadExpanded, setThreadExpanded] = React.useState(false);
   const [insightExpanded, setInsightExpanded] = React.useState(false);
+  const [attachmentsExpanded, setAttachmentsExpanded] = React.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreWrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -600,6 +601,7 @@ export function Reader({
     }
     prevThreadIdRef.current = threadId;
     setInsightExpanded(false);
+    setAttachmentsExpanded(false);
     setSnoozeOpen(false);
     setMoreOpen(false);
     setActiveEntity(null);
@@ -931,6 +933,18 @@ export function Reader({
       }) ?? null
     : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
+  const downloadingAttachmentCount = attachments.filter((att) => att.cache?.status === 'downloading').length;
+  const remoteDeletedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND',
+  ).length;
+  const failedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === 'failed' && att.cache?.errorCode !== 'NOT_FOUND',
+  ).length;
+  const totalAttachmentBytes = attachments.reduce(
+    (sum, att) => sum + (Number.isFinite(Number(att.byteSize)) && Number(att.byteSize) > 0 ? Number(att.byteSize) : 0),
+    0,
+  );
+  const totalAttachmentSizeLabel = formatByteSize(totalAttachmentBytes);
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
   const disableWriteActions = isSpam || readOnly;
   const hasNarrowOverflowItems = !disableWriteActions || !isSpam;
@@ -1676,33 +1690,47 @@ export function Reader({
 
       {showAllAttachmentsBar ? (
         <div className="fmail-reader-attachments-below">
-          <div className="fmail-attachments-bar" data-spam-locked={isSpam ? 'true' : 'false'} aria-label="附件列表">
+          <div
+            className="fmail-attachments-bar"
+            data-spam-locked={isSpam ? 'true' : 'false'}
+            data-expanded={attachmentsExpanded ? 'true' : 'false'}
+            aria-label="附件列表"
+          >
             <div className="fmail-attachments-head">
-              <span className="fmail-attachments-title">
-                {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
-              </span>
+              <button
+                type="button"
+                className="fmail-attachments-toggle"
+                data-testid="fmail-attachments-toggle-btn"
+                aria-expanded={attachmentsExpanded}
+                onClick={() => setAttachmentsExpanded((prev) => !prev)}
+              >
+                {attachmentsExpanded ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+                <IconPaperclip size={13} />
+                <span className="fmail-attachments-title">
+                  {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
+                </span>
+                {totalAttachmentSizeLabel ? (
+                  <span className="fmail-attachment-meta">{totalAttachmentSizeLabel}</span>
+                ) : null}
+                {isSpam ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="danger">已锁定</span>
+                ) : downloadingAttachmentCount > 0 ? (
+                  <span className="fmail-attachment-progress" role="status">下载中 {downloadingAttachmentCount}</span>
+                ) : failedAttachmentCount > 0 ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="danger">{failedAttachmentCount} 个失败</span>
+                ) : remoteDeletedAttachmentCount > 0 ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="warn">{remoteDeletedAttachmentCount} 个云端已删除</span>
+                ) : allAttachmentsLocalReady ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="ok">已就绪</span>
+                ) : null}
+                <span className="fmail-attachments-toggle-cue">{attachmentsExpanded ? '收起' : '展开'}</span>
+              </button>
               <div className="fmail-attachments-head-actions">
                 {isSpam ? (
                   <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
                 ) : isUnknown ? (
                   <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
-                ) : !supportsAttachmentDownload ? (
-                  <span className="fmail-attachment-hint">
-                    {readOnly
-                      ? (allAttachmentsLocalReady
-                        ? '本机只读模式：以下附件已缓存在本机，可直接预览与打开'
-                        : readyAttachmentCount > 0
-                          ? '本机只读模式：已缓存本机的附件可直接预览与打开；未缓存附件需重新验证邮箱后下载'
-                          : '本机只读模式：以下附件尚未缓存到本机，请重新验证邮箱后下载')
-                      : (allAttachmentsLocalReady
-                        ? '以下附件已缓存在本机，可直接预览与打开'
-                        : readyAttachmentCount > 0
-                          ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
-                          : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试')}
-                  </span>
-                ) : (
-                  <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
-                )}
+                ) : null}
                 {firstPreviewableAtt ? (
                   <button
                     type="button"
@@ -1757,7 +1785,26 @@ export function Reader({
                 ) : null}
               </div>
             </div>
-            <div className="fmail-attachments-list">
+            {attachmentsExpanded ? (
+              <>
+                {!isSpam && !isUnknown ? (
+                  <span className="fmail-attachment-hint fmail-attachments-subhint">
+                    {!supportsAttachmentDownload
+                      ? (readOnly
+                        ? (allAttachmentsLocalReady
+                          ? '本机只读模式：以下附件已缓存在本机，可直接预览与打开'
+                          : readyAttachmentCount > 0
+                            ? '本机只读模式：已缓存本机的附件可直接预览与打开；未缓存附件需重新验证邮箱后下载'
+                            : '本机只读模式：以下附件尚未缓存到本机，请重新验证邮箱后下载')
+                        : (allAttachmentsLocalReady
+                          ? '以下附件已缓存在本机，可直接预览与打开'
+                          : readyAttachmentCount > 0
+                            ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
+                            : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试'))
+                      : '正常附件会自动缓存到本机，预览与打开仅读取本机副本'}
+                  </span>
+                ) : null}
+                <div className="fmail-attachments-list">
               {attachments.length > 0 ? (
                 attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
@@ -1820,7 +1867,13 @@ export function Reader({
                           云端已删除
                         </span>
                       ) : isFailed ? (
-                        <span className="fmail-badge fmail-attachment-status" data-tone="danger">下载失败</span>
+                        <span
+                          className="fmail-badge fmail-attachment-status"
+                          data-tone="danger"
+                          title={cache?.errorCode === 'INVALID_INPUT' ? '文件超出单文件大小上限或受安全策略限制' : '下载暂未成功，请点击重试'}
+                        >
+                          下载失败
+                        </span>
                       ) : null}
                       {exceedsLimit ? (
                         <span className="fmail-attachment-meta" title="当前单文件上限为 2 GB">超 2 GB 暂不支持下载</span>
@@ -2024,6 +2077,8 @@ export function Reader({
                   </button>
                 </div>
               </div>
+            ) : null}
+              </>
             ) : null}
           </div>
         </div>
