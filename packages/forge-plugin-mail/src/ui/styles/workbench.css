@@ -1404,9 +1404,16 @@
 
 .fmail-right-pane-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.fmail-right-pane-head .fmail-title-brand {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .fmail-right-pane-head-actions {
@@ -1414,6 +1421,7 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .fmail-right-pane-isolation {
@@ -1554,6 +1562,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .fmail-right-pane-prefill-note {

@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { IconCheckCircle, IconClock, IconListPlus, IconShieldCheck } from './icons.tsx';
-import type { MailSharedStore } from './types.ts';
+import { IconCheck, IconCheckCircle, IconClock, IconListPlus, IconShieldCheck } from './icons.tsx';
+import { resolveMailAccess, type MailSharedStore } from './types.ts';
 
 export const MAIL_CREATE_TODO_ACTION = 'forge-mail.create-todo';
 
@@ -167,16 +167,41 @@ export function MailActionCardBody({
   decision,
   summary,
   fallback,
+  Folded,
   act,
   store,
 }: MailActionCardBodyProps) {
   const details = React.useMemo(() => parseClientDetails(proposal?.details), [proposal?.details]);
   const [pendingVerb, setPendingVerb] = React.useState<'create' | 'dismiss' | null>(null);
   const [errorText, setErrorText] = React.useState('');
+  const [snap, setSnap] = React.useState(() => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null));
+
+  React.useEffect(() => {
+    if (typeof store?.getSnapshot !== 'function' || typeof store?.subscribe !== 'function') {
+      setSnap(null);
+      return undefined;
+    }
+    setSnap(store.getSnapshot());
+    return store.subscribe(() => setSnap(store.getSnapshot()));
+  }, [store]);
 
   if (!details) {
     return <>{fallback ?? null}</>;
   }
+
+  const access = snap ? resolveMailAccess(snap) : null;
+  const degraded = Boolean(
+    snap && (
+      snap.iamDenied
+      || snap.bootstrap?.legacyConflict?.detected === true
+      || !access?.isConnected
+    ),
+  );
+  const degradedMessage = snap?.iamDenied
+    ? '当前企业身份未就绪，暂无法写入邮件待办。'
+    : snap?.bootstrap?.legacyConflict?.detected === true
+      ? '检测到旧版外部邮件扩展仍在运行，停用后可恢复待办提议操作。'
+      : '邮箱未连接或处于本机只读模式，重新验证后可写入邮件待办。';
 
   const phase = decision?.phase;
   const data = decision?.data && typeof decision.data === 'object' ? decision.data : {};
@@ -226,7 +251,7 @@ export function MailActionCardBody({
   };
 
   const handleViewTodos = () => {
-    store?.requestNavigation?.({ view: 'todos' });
+    store?.requestNavigation?.({ view: 'todos', ...(todoId ? { todoId } : {}) });
     store?.openMailPanel?.();
   };
 
@@ -244,7 +269,9 @@ export function MailActionCardBody({
           </span>
           <div className="fmail-action-card-summary">
             {summary ?? <strong className="fmail-chat-card-title">{proposal.title}</strong>}
-            {!summary && proposal.brief ? <p className="fmail-chat-card-meta">{proposal.brief}</p> : null}
+            {!summary && proposal.brief ? (
+              Folded ? <Folded text={proposal.brief} /> : <p className="fmail-chat-card-meta">{proposal.brief}</p>
+            ) : null}
           </div>
         </div>
         <span className="fmail-auth-pill" data-tone={pillTone}>{pillText}</span>
@@ -268,64 +295,81 @@ export function MailActionCardBody({
         ) : null}
       </div>
 
-      <p className="fmail-action-card-guard">
-        <IconShieldCheck size={12} />
-        <span>已通过企业身份与正常邮件校验 · 仅写本地待办，不触发发信</span>
-      </p>
-
       {isSettledCreated ? (
-        <div className="fmail-action-card-receipt" data-testid="fmail-action-card-receipt">
-          <div className="fmail-action-card-receipt-copy">
-            <span className="fmail-action-card-receipt-title">
-              {todoId ? `已记入本地待办（#${todoId}）` : '已记入本地待办'}
-            </span>
-            <span className="fmail-auth-pill" data-tone={todoStatusInfo.tone}>{todoStatusInfo.label}</span>
-            <span className="fmail-chat-card-meta">已回告小原：仅同步编号与状态，正文不回流模型</span>
+        <>
+          <p className="fmail-action-card-guard">
+            <IconShieldCheck size={12} />
+            <span>已通过企业身份与正常邮件校验 · 仅写本地待办，不触发发信</span>
+          </p>
+          <div className="fmail-action-card-receipt" data-testid="fmail-action-card-receipt">
+            <div className="fmail-action-card-receipt-copy">
+              <span className="fmail-action-card-receipt-title">
+                {todoId ? `已记入本地待办（#${todoId}）` : '已记入本地待办'}
+              </span>
+              <span className="fmail-auth-pill" data-tone={todoStatusInfo.tone}>{todoStatusInfo.label}</span>
+              <span className="fmail-chat-card-meta">已回告小原：仅同步编号与状态，正文不回流模型</span>
+            </div>
+            {store ? (
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                data-testid="fmail-action-card-view-todos"
+                onClick={handleViewTodos}
+              >
+                查看待办
+              </button>
+            ) : null}
           </div>
-          {store ? (
-            <button
-              type="button"
-              className="fmail-chat-btn"
-              data-testid="fmail-action-card-view-todos"
-              onClick={handleViewTodos}
-            >
-              查看待办
-            </button>
-          ) : null}
-        </div>
+        </>
       ) : isDismissed ? (
         <p className="fmail-chat-card-meta fmail-action-card-dismissed" data-testid="fmail-action-card-dismissed">
           已忽略此提议
         </p>
       ) : (
         <>
+          {degraded ? (
+            <p className="fmail-action-card-error" role="status" data-testid="fmail-action-card-degraded">
+              {degradedMessage}
+            </p>
+          ) : null}
           {errorText || isFailed ? (
             <p className="fmail-action-card-error" role="alert" data-testid="fmail-action-card-error">
               {errorText || formatFailedCode(data.errorCode)}
             </p>
           ) : null}
-          <div className="fmail-action-card-actions">
-            <button
-              type="button"
-              className="fmail-chat-btn"
-              data-testid="fmail-action-card-dismiss-btn"
-              disabled={busy}
-              onClick={() => void handleAction('dismiss')}
-            >
-              {pendingVerb === 'dismiss' ? '正在忽略…' : '暂不需要'}
-            </button>
-            <button
-              type="button"
-              className="fmail-chat-btn"
-              data-variant="primary"
-              data-testid="fmail-action-card-create-btn"
-              disabled={busy}
-              onClick={() => void handleAction('create')}
-            >
-              {pendingVerb === 'create'
-                ? '正在记录…'
-                : (isFailed ? '重试创建' : '转为邮件待办')}
-            </button>
+          <div className="fmail-action-card-footer">
+            <p className="fmail-action-card-guard">
+              <IconShieldCheck size={12} />
+              <span>已通过企业身份与正常邮件校验 · 仅写本地待办，不触发发信</span>
+            </p>
+            <div className="fmail-action-card-actions">
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                data-testid="fmail-action-card-dismiss-btn"
+                disabled={busy}
+                onClick={() => void handleAction('dismiss')}
+              >
+                {pendingVerb === 'dismiss' ? '正在忽略…' : '暂不需要'}
+              </button>
+              {!degraded ? (
+                <button
+                  type="button"
+                  className="fmail-chat-btn"
+                  data-variant="primary"
+                  data-testid="fmail-action-card-create-btn"
+                  disabled={busy}
+                  onClick={() => void handleAction('create')}
+                >
+                  <IconCheck size={12} />
+                  <span>
+                    {pendingVerb === 'create'
+                      ? '正在记录…'
+                      : (isFailed ? '重试创建' : '转为邮件待办')}
+                  </span>
+                </button>
+              ) : null}
+            </div>
           </div>
         </>
       )}

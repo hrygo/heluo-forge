@@ -232,6 +232,35 @@ const store = {
   },
   consumeSessionHandoff: (sid) => store.claimSessionHandoff(sid),
   registerContextMenuDispatcher: () => () => {},
+  ensureMailWorkspace: async () => ({
+    supported: true,
+    status: 'ready',
+    workspaceId: 'ws-mail-preview',
+    title: '小原邮件WS',
+    directory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    displayDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    defaultDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    directoryAvailable: true,
+  }),
+  refreshMailWorkspace: async () => ({
+    supported: true,
+    status: 'ready',
+    workspaceId: 'ws-mail-preview',
+    title: '小原邮件WS',
+    directory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    displayDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    defaultDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+    directoryAvailable: true,
+  }),
+  setEmbeddedChatOpen: (open) => emit({
+    embeddedChat: { ...(state.embeddedChat || { sessionId: null, workspaceId: 'ws-mail-preview', workspaceTitle: '小原邮件WS', linkedMessageId: null, linkedFolderId: null, linkedSubject: null, pendingPrompt: null, pendingPromptNonce: 0, resumed: false, status: 'unavailable', error: null }), open: Boolean(open) },
+  }),
+  setEmbeddedChatState: (patch) => emit({
+    embeddedChat: { ...(state.embeddedChat || { open: false, sessionId: null, workspaceId: 'ws-mail-preview', workspaceTitle: '小原邮件WS', linkedMessageId: null, linkedFolderId: null, linkedSubject: null, pendingPrompt: null, pendingPromptNonce: 0, resumed: false, status: 'unavailable', error: null }), ...patch },
+  }),
+  closeEmbeddedChat: () => emit({
+    embeddedChat: { ...(state.embeddedChat || { sessionId: null, workspaceId: 'ws-mail-preview', workspaceTitle: '小原邮件WS', linkedMessageId: null, linkedFolderId: null, linkedSubject: null, pendingPrompt: null, pendingPromptNonce: 0, resumed: false, status: 'unavailable', error: null }), open: false },
+  }),
   getShortcutCatalog: () => [],
   getActiveSessionId: () => 'preview-sid',
 };

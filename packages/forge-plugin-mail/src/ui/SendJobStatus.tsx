@@ -447,13 +447,13 @@ export function SendJobStatus({
                   <button
                     type="button"
                     className="fmail-btn fmail-btn-compact"
-                    data-variant="primary"
+                    data-variant={confirming === 'mark_recalled' ? 'danger' : 'primary'}
                     disabled={busyId === recall.id}
                     onClick={() => void handleResolveRecall(recall, confirming)}
                   >
                     {confirming === 'mark_recalled' ? '确认标记已撤回' : '确认标记仍已送达'}
                   </button>
-                  <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setPendingRecallResolve(null)}>
+                  <button ref={cancelResolveBtnRef} type="button" className="fmail-btn fmail-btn-compact" onClick={() => setPendingRecallResolve(null)}>
                     取消
                   </button>
                 </div>

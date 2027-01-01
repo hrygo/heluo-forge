@@ -889,12 +889,13 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         >
                           <span className="fmail-kb-list-title">{card.title}</span>
                           <span className="fmail-wb-item-meta">
-                            {[
-                              KNOWLEDGE_KIND_LABEL[card.kind],
-                              card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿',
-                              `v${card.version}`,
-                              formatShortCardDate(card.updatedAt),
-                            ].filter(Boolean).join(' · ')}
+                            <span>{KNOWLEDGE_KIND_LABEL[card.kind]}</span>
+                            {' · '}
+                            <span className="fmail-badge" data-tone={card.status === 'confirmed' ? 'ok' : (card.status === 'draft' ? 'warn' : undefined)}>
+                              {card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿'}
+                            </span>
+                            {` · v${card.version}`}
+                            {formatShortCardDate(card.updatedAt) ? ` · ${formatShortCardDate(card.updatedAt)}` : ''}
                           </span>
                           {card.tags.length > 0 ? (
                             <div className="fmail-wb-tags">
@@ -944,15 +945,15 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                 ) : (
                   <>
                     <div className="fmail-wb-card-head">
-                      <div className="fmail-wb-item-main">
-                        <span className="fmail-wb-item-title">
-                          {selectedCard.title}{' '}
-                          <span className="fmail-badge">{KNOWLEDGE_KIND_LABEL[selectedCard.kind]}</span>{' '}
-                          <span className="fmail-badge" data-tone={selectedCard.status === 'confirmed' ? 'ok' : undefined}>
-                            {selectedCard.status === 'confirmed' ? '已确认' : selectedCard.status === 'archived' ? '已归档' : '草稿'}
-                          </span>{' '}
-                          <span className="fmail-badge">v{selectedCard.version}</span>
+                      <div className="fmail-kb-detail-head-row">
+                        <span className="fmail-wb-item-title" title={selectedCard.title}>
+                          {selectedCard.title}
                         </span>
+                        <span className="fmail-badge">{KNOWLEDGE_KIND_LABEL[selectedCard.kind]}</span>
+                        <span className="fmail-badge" data-tone={selectedCard.status === 'confirmed' ? 'ok' : (selectedCard.status === 'draft' ? 'warn' : undefined)}>
+                          {selectedCard.status === 'confirmed' ? '已确认' : selectedCard.status === 'archived' ? '已归档' : '草稿'}
+                        </span>
+                        <span className="fmail-badge">v{selectedCard.version}</span>
                       </div>
                     </div>
                     <div className="fmail-kb-detail-body">{renderSafeMarkdownBody(selectedCard.summary)}</div>
@@ -996,29 +997,35 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         title="问小原 · 延伸问答"
                         onClick={() => {
                           const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
-                          if (selectedCard.sourceMessageId && typeof store.handoffToSession === 'function') {
+                          if (typeof store.handoffToSession === 'function') {
+                            const hasSource = Boolean(selectedCard.sourceMessageId);
                             const wireTitle = String(selectedCard.sourceSubject || selectedCard.title)
                               .replace(/[\r\n]+/gu, ' ')
                               .replace(/\[/gu, '(')
                               .replace(/\]/gu, ')')
                               .trim()
                               .slice(0, 120) || '关联邮件';
-                            const mailRef = `forge-mail:msg:${selectedCard.sourceMessageId}`;
+                            const mailRef = selectedCard.sourceMessageId ? `forge-mail:msg:${selectedCard.sourceMessageId}` : undefined;
                             void store.handoffToSession({
                               prompt: text,
-                              shortPrompt: `请结合这条知识卡片「${selectedCard.title}」与所附原邮件协助我处理后续工作。`,
-                              reference: {
-                                source: 'forge-mail',
-                                ref: mailRef,
-                                label: wireTitle,
-                                appearance: 'file',
-                                clipboardText: `邮件：${wireTitle}`,
-                              },
-                              messageId: selectedCard.sourceMessageId,
-                              ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
-                              subject: selectedCard.sourceSubject || selectedCard.title,
-                              spamState: 'clean',
-                              guidanceText: '已附带邮件引用并填入知识卡片草稿 · 请确认后发送',
+                              ...(hasSource && mailRef ? {
+                                shortPrompt: `请结合这条知识卡片「${selectedCard.title}」与所附原邮件协助我处理后续工作。`,
+                                reference: {
+                                  source: 'forge-mail',
+                                  ref: mailRef,
+                                  label: wireTitle,
+                                  appearance: 'file',
+                                  clipboardText: `邮件：${wireTitle}`,
+                                },
+                                messageId: selectedCard.sourceMessageId!,
+                                ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
+                                subject: selectedCard.sourceSubject || selectedCard.title,
+                                spamState: 'clean',
+                                guidanceText: '已附带邮件引用并填入知识卡片草稿 · 请确认后发送',
+                              } : {
+                                shortPrompt: `请结合知识卡片「${selectedCard.title}」协助我处理后续工作。`,
+                                guidanceText: '已填入知识卡片草稿 · 请确认后发送',
+                              }),
                               mode: 'read',
                             }).then((outcome) => store.announce(
                               outcome === 'embedded'

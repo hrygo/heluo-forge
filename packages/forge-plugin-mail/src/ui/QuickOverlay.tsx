@@ -376,7 +376,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   }, [viewportHeight]);
 
   const height = viewportHeight ?? windowHeight;
-  const bannerCount = summary?.relayBanner ? 1 : 0;
+  const hasLatestDraftBanner = Boolean(
+    summary?.latestDraft && summary.latestDraft.draftId !== summary?.relayBanner?.draftId,
+  );
+  const bannerCount = (summary?.relayBanner ? 1 : 0) + (hasLatestDraftBanner ? 1 : 0);
   const layout = resolveQuickOverlayLayout(height, bannerCount);
   const presence = useAnimatedPresence(visible, { exitMs: 110, elementRef: layerRef });
   const visibleItems: QuickSummaryItem[] = (summary?.items ?? []).slice(0, MAX_ITEMS_BY_TIER[layout.tier]);
@@ -505,6 +508,13 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   }, [pinned, store]);
 
   const openReplyInline = React.useCallback((item: QuickSummaryItem) => {
+    store.setLinkedContext?.({
+      messageId: item.id,
+      folderId: item.folderId,
+      subject: item.subject,
+      spamState: 'clean',
+      fromEmail: item.from?.email ?? null,
+    });
     if (typeof store.openRightPane === 'function') {
       store.openRightPane({ mode: 'reply', messageId: item.id, folderId: item.folderId });
     } else {
@@ -617,16 +627,21 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     setActionTarget(null);
     setHandoffDraftText('');
     if (card.kind === 'prompt') {
-      const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
+      const outcome = typeof store.handoffToSession === 'function'
+        ? await store.handoffToSession({ prompt: card.prompt, shortPrompt: card.prompt, source: 'quick-overlay' })
+        : (await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable');
+      const okEmbedded = outcome === 'embedded' || outcome === 'session';
       setActionNote(
-        outcome === 'draft'
-          ? '已填入主对话输入框，确认后发送'
-          : outcome === 'clipboard'
-            ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
-            : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
+        okEmbedded
+          ? '已在小原伴读栏中填入建议提问，确认后发送'
+          : outcome === 'draft'
+            ? '已填入主对话输入框，确认后发送'
+            : outcome === 'clipboard'
+              ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
+              : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
       );
-      if (outcome !== 'draft') setHandoffDraftText(card.prompt);
-      if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
+      if (!okEmbedded && outcome !== 'draft') setHandoffDraftText(card.prompt);
+      if ((okEmbedded || outcome === 'draft') && !pinned) store.setQuickOverlayOpen?.(false);
       return;
     }
     const target = visibleItems[selectedIndex];
@@ -900,6 +915,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                 <span className="fmail-capsule-badge fmail-capsule-badge-danger">待确认 {pendingConfirmations}</span>
               ) : null}
             </div>
+            <span className="fmail-quick-esc-hint">Esc 逐级退栈</span>
           </div>
         ) : null}
 
@@ -926,6 +942,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                   type="button"
                   className="fmail-quick-btn"
                   onClick={() => {
+                    if (summary.relayBanner?.kind === 'confirmation' && summary.relayBanner?.draftId) {
+                      continueLatestDraft(summary.relayBanner.draftId, summary.latestDraft?.subject || '');
+                      return;
+                    }
                     if (summary.relayBanner?.kind === 'job') {
                       store.requestNavigation?.({ view: 'mail', openDrafts: true });
                     } else {
@@ -935,15 +955,15 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                     if (!pinned) store.setQuickOverlayOpen?.(false);
                   }}
                 >
-                  前往处理
+                  {summary.relayBanner.kind === 'confirmation' && summary.relayBanner.draftId ? '原地继续' : '前往处理'}
                 </button>
               </div>
             ) : null}
 
-            {summary?.latestDraft && summary.latestDraft.draftId !== summary.relayBanner?.draftId ? (
+            {hasLatestDraftBanner && summary?.latestDraft ? (
               <div className="fmail-quick-relay" role="status" data-testid="fmail-quick-latest-draft">
                 <span className="fmail-quick-relay-text">
-                  有未发送草稿：{summary.latestDraft.subject || '（无主题）'}
+                  待继续草稿：{summary.latestDraft.toSummary ? `${summary.latestDraft.toSummary} · ` : ''}{summary.latestDraft.subject || '（无主题）'}
                 </span>
                 <button
                   type="button"
@@ -1101,6 +1121,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                           重置
                         </button>
                       ) : null}
+                      {pinned ? <span className="fmail-quick-sync-note">与工作台同步</span> : null}
                     </div>
                   ) : null}
                 </div>
@@ -1274,6 +1295,26 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                     </div>
                   ) : null}
                 </div>
+              ) : isCompact ? (
+                <div className="fmail-quick-bento-wrap" aria-label="快捷提问与安全交接">
+                  <div className="fmail-quick-bento-compact-row">
+                    {QUICK_PROMPTS.map((card) => (
+                      <button
+                        key={card.key}
+                        type="button"
+                        className="fmail-quick-bento-card fmail-quick-bento-chip"
+                        title={card.desc}
+                        onClick={() => void runQuickPrompt(card)}
+                      >
+                        <span className="fmail-quick-prompt-card-icon fmail-quick-bento-icon" aria-hidden="true">
+                          {renderPromptIcon(card.icon, 12)}
+                        </span>
+                        <span className="fmail-quick-bento-title">{card.label}</span>
+                        <kbd className="fmail-quick-kbd">{card.key}</kbd>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
                 <div className="fmail-quick-bento-wrap" aria-label="快捷提问与安全交接">
                   <div className="fmail-quick-bento-grid">
@@ -1396,19 +1437,21 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                     <IconBookRules size={16} /><span>知识</span>
                   </button>
                 </nav>
-                <div className="fmail-quick-dock-pane-link">
-                  <span>不离开当前对话</span>
-                  <button
-                    type="button"
-                    className="fmail-quick-headline-link"
-                    onClick={() => {
-                      store.toggleRightPane?.();
-                      store.setQuickOverlayOpen?.(false);
-                    }}
-                  >
-                    原地展开右侧工作台
-                  </button>
-                </div>
+                {!isCompact ? (
+                  <div className="fmail-quick-dock-pane-link">
+                    <span>不离开当前对话</span>
+                    <button
+                      type="button"
+                      className="fmail-quick-headline-link"
+                      onClick={() => {
+                        store.toggleRightPane?.();
+                        store.setQuickOverlayOpen?.(false);
+                      }}
+                    >
+                      原地展开右侧工作台
+                    </button>
+                  </div>
+                ) : null}
               </div>
             )}
           </>

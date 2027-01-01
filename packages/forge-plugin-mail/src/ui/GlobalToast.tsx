@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconCheck } from './icons.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import type { MailSharedStore } from './types.ts';
 
@@ -185,7 +186,10 @@ export function GlobalToast({ store }: GlobalToastProps) {
       aria-live="polite"
       data-testid="fmail-global-toast"
     >
-      <span className="fmail-global-toast-msg">{displayMessage}</span>
+      <span className="fmail-global-toast-msg">
+        {toastItem?.kind === 'sync' ? <IconCheck size={14} className="fmail-global-toast-icon" /> : null}
+        <span>{displayMessage}</span>
+      </span>
       {isInteractive ? (
         <button
           type="button"

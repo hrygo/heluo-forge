@@ -23,23 +23,27 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
   const auth = snap.bootstrap.auth;
   const isConnected = auth.state === 'connected';
   const isLocalReadOnly = !isConnected && snap.bootstrap.localReadOnly === true;
-  const isOfflineReadOnly = snap.offline || (isLocalReadOnly && snap.bootstrap.reachability?.reachable === false);
-  const isSyncing = isConnected && !isOfflineReadOnly && Boolean(snap.syncInFlight || snap.bootstrap.sync?.inFlight);
-  const needsLogin = !isOfflineReadOnly && (auth.state === 'needs-login' || auth.state === 'unavailable');
-  const dotTone = isOfflineReadOnly
+  const isAuthorizing = auth.state === 'authorizing';
+  const isOfflineOnly = snap.offline && !isLocalReadOnly;
+  const isOfflineReadOnly = isLocalReadOnly && (snap.offline || snap.bootstrap.reachability?.reachable === false);
+  const isSyncing = isConnected && !snap.offline && Boolean(snap.syncInFlight || snap.bootstrap.sync?.inFlight);
+  const needsLogin = !snap.offline && !isAuthorizing && (auth.state === 'needs-login' || auth.state === 'unavailable');
+  const dotTone = isOfflineOnly || isOfflineReadOnly
     ? 'idle'
-    : needsLogin
-      ? 'warn'
-      : isSyncing
-        ? 'accent'
-        : isConnected
-          ? 'ok'
-          : 'idle';
+    : isAuthorizing
+      ? 'accent'
+      : needsLogin
+        ? 'warn'
+        : isSyncing
+          ? 'accent'
+          : isConnected
+            ? 'ok'
+            : 'idle';
 
-  const unread = isConnected && !isOfflineReadOnly && typeof snap.bootstrap.unreadCount === 'number' && snap.bootstrap.unreadCount > 0
+  const unread = isConnected && !isOfflineReadOnly && !isOfflineOnly && typeof snap.bootstrap.unreadCount === 'number' && snap.bootstrap.unreadCount > 0
     ? snap.bootstrap.unreadCount
     : null;
-  const priorityUnread = isConnected && !isOfflineReadOnly && typeof snap.priorityUnreadCount === 'number' && snap.priorityUnreadCount > 0
+  const priorityUnread = isConnected && !isOfflineReadOnly && !isOfflineOnly && typeof snap.priorityUnreadCount === 'number' && snap.priorityUnreadCount > 0
     ? snap.priorityUnreadCount
     : null;
   const activeDrafts = isConnected && typeof snap.bootstrap.activeDraftCount === 'number' && snap.bootstrap.activeDraftCount > 0
@@ -51,11 +55,15 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
 
   const stateSuffix = isOfflineReadOnly
     ? '离线只读'
-    : needsLogin
-      ? '需验证'
-      : isSyncing
-        ? '同步中'
-        : null;
+    : isOfflineOnly
+      ? '离线'
+      : isAuthorizing
+        ? '授权中'
+        : needsLogin
+          ? '需验证'
+          : isSyncing
+            ? '同步中'
+            : null;
 
   const tooltipParts = ['点击展开速览', '⌘/Ctrl+点击打开小原邮件面板'];
   if (stateSuffix) tooltipParts.push(`当前状态：${stateSuffix}`);
@@ -112,8 +120,14 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
         type="button"
         className="fmail-capsule-open"
         aria-label="打开小原邮件工作台"
-        title="打开小原邮件工作台"
-        onClick={() => store.openMailPanel?.()}
+        title="展开侧栏伴读（双击或 ⌘/Ctrl+点击打开工作台）"
+        onClick={() => {
+          if (typeof store.toggleRightPane === 'function') {
+            store.toggleRightPane();
+          } else {
+            store.openMailPanel?.();
+          }
+        }}
       >
         <IconExternalLink size={12} />
       </button>

@@ -877,9 +877,13 @@ export function AttachmentLightbox({
             } catch {
               code = '';
             }
-            if (reason === 'office-kit-unavailable' && !previewInfo.requiresOfficeKit) {
-              setHighFidelityAvailable(false);
-              setFallbackNotice('高保真版式引擎暂不可用，已切换为极速结构预览');
+            if ((reason === 'office-kit-unavailable' || reason === 'parse-timeout' || res.status >= 500) && !previewInfo.requiresOfficeKit) {
+              if (reason === 'office-kit-unavailable') setHighFidelityAvailable(false);
+              setFallbackNotice(
+                reason === 'parse-timeout'
+                  ? '高保真版式渲染超时，已自动切换为极速结构预览'
+                  : '高保真版式引擎暂不可用，已切换为极速结构预览',
+              );
               setPreviewMode('fast');
               return;
             }
@@ -1456,13 +1460,16 @@ export function AttachmentLightbox({
                 const isActiveMarkup = /\.(svg|svgz|html?|xhtml)$/u.test(lowerName)
                   || lowerMime.includes('svg')
                   || lowerMime.includes('html');
+                const isDangerous = att.cache?.dangerousOpen === true;
                 const blocked = isActiveMarkup || info.reason === 'exceeds_download_limit';
                 const downloadOnly = !blocked && (!info.previewable || info.reason === 'unsupported_type');
                 const marker = blocked
                   ? '（拦截）'
-                  : (downloadOnly
-                    ? '（仅下载）'
-                    : (OOXML_OFFICE_KINDS.has(info.kind) || LEGACY_OFFICE_KINDS.has(info.kind) ? '（只读）' : ''));
+                  : isDangerous
+                    ? '（需确认）'
+                    : (downloadOnly
+                      ? '（仅下载）'
+                      : (OOXML_OFFICE_KINDS.has(info.kind) || LEGACY_OFFICE_KINDS.has(info.kind) ? '（只读）' : ''));
                 return (
                   <button
                     key={att.id}
@@ -1471,6 +1478,7 @@ export function AttachmentLightbox({
                     aria-selected={att.id === displayAttachment.id}
                     className="fmail-workspace-tab"
                     data-blocked={blocked ? 'true' : undefined}
+                    data-danger={isDangerous ? 'true' : undefined}
                     data-active={att.id === displayAttachment.id ? 'true' : 'false'}
                     onClick={() => onSelectAttachment(att)}
                   >

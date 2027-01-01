@@ -51,6 +51,7 @@ interface TodaySnapshot {
     waitingTodoCount: number;
     followingTodoCount: number;
     todayTodoCount: number;
+    completedTodayCount?: number;
     pendingSends: number;
     outstandingCommitments: number;
   };
@@ -224,6 +225,7 @@ export function TodayWorkbench({
   onHandoffToChat,
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
+  const [storeSnap, setStoreSnap] = React.useState(() => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null));
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busyId, setBusyId] = React.useState<string | null>(null);
@@ -286,6 +288,12 @@ export function TodayWorkbench({
   const [editCmDeadline, setEditCmDeadline] = React.useState('');
   const [editCmNotes, setEditCmNotes] = React.useState('');
   const pendingCmConfirm = useInlineConfirm<{ id: string; kind: 'cancel' | 'delete' }>(6000);
+
+  React.useEffect(() => (
+    typeof store?.subscribe === 'function' && typeof store?.getSnapshot === 'function'
+      ? store.subscribe(() => setStoreSnap(store.getSnapshot()))
+      : undefined
+  ), [store]);
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
@@ -406,10 +414,41 @@ export function TodayWorkbench({
     }
   };
 
+  const handleUndoFocusTriage = async (messageId: string) => {
+    setBusyId(`undo_${messageId}`);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}/triage/undo`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
+      setTriageUndo(null);
+      if (res.ok) {
+        store.announce('已撤销状态变更');
+        await loadToday();
+      } else {
+        store.announce('撤销窗口已过期');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const showTriageUndo = (messageId: string, label: string) => {
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
     setTriageUndo({ messageId, label });
     triageUndoTimerRef.current = setTimeout(() => setTriageUndo(null), 15_000);
+    if (typeof store.showToast === 'function') {
+      store.showToast({
+        kind: 'undo',
+        message: label,
+        actionLabel: '撤销',
+        expiresAt: Date.now() + 15_000,
+        onAction: () => {
+          void handleUndoFocusTriage(messageId);
+        },
+      });
+    }
   };
 
   const loadToday = React.useCallback(async () => {
@@ -532,6 +571,30 @@ export function TodayWorkbench({
         setTodoSnoozeOpen(false);
         setSnoozeOpenMsgId(null);
         setDetailMailSnoozeOpen(false);
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key === '1' || event.key === '2' || event.key === '3')) {
+        const target = event.target as (HTMLElement & { tagName?: string; isContentEditable?: boolean }) | null;
+        const tag = target?.tagName?.toUpperCase() ?? '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        const presets = buildTodaySnoozePresets();
+        const preset = presets[Number(event.key) - 1];
+        if (!preset) return;
+        event.preventDefault();
+        if (snoozeOpenMsgId) {
+          const msgId = snoozeOpenMsgId;
+          setSnoozeOpenMsgId(null);
+          void handleSnoozeFocusMessage(msgId, preset.iso);
+        } else if (detailMailSnoozeOpen && effectiveCockpit && effectiveCockpit.kind === 'focus') {
+          setDetailMailSnoozeOpen(false);
+          void handleSnoozeFocusMessage(effectiveCockpit.id, preset.iso);
+        } else if (todoSnoozeOpen && effectiveCockpit?.kind === 'todo') {
+          const todo = (data?.views?.today?.todos ?? []).find((t) => t.id === effectiveCockpit.id);
+          if (todo) {
+            setTodoSnoozeOpen(false);
+            void handleTodoPatch(todo, { snoozedUntil: preset.iso, plannedFor: null }, `已延后至 ${preset.label}`);
+          }
+        }
       }
     };
     const onPointerDown = (event: MouseEvent) => {
@@ -555,7 +618,7 @@ export function TodayWorkbench({
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [detailMailSnoozeOpen, snoozeOpenMsgId, todoSnoozeOpen]);
+  }, [data?.views?.today?.todos, detailMailSnoozeOpen, effectiveCockpit, snoozeOpenMsgId, todoSnoozeOpen]);
 
   React.useEffect(() => {
     if (!lastTodoUndo || typeof window === 'undefined') return undefined;
@@ -670,26 +733,6 @@ export function TodayWorkbench({
         void store.refreshBootstrap?.();
       } else {
         setErrorText('延后提醒失败');
-      }
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleUndoFocusTriage = async (messageId: string) => {
-    setBusyId(`undo_${messageId}`);
-    try {
-      const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}/triage/undo`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
-      setTriageUndo(null);
-      if (res.ok) {
-        store.announce('已撤销状态变更');
-        await loadToday();
-      } else {
-        store.announce('撤销窗口已过期');
       }
     } finally {
       setBusyId(null);
@@ -1220,7 +1263,7 @@ export function TodayWorkbench({
           </div>
         </header>
 
-        {triageUndo ? (
+        {triageUndo && !storeSnap?.globalToastMounted ? (
           <div className="fmail-undo-bar" role="status" data-testid="fmail-today-triage-undo-bar">
             <span>{triageUndo.label}</span>
             <button
@@ -1361,7 +1404,7 @@ export function TodayWorkbench({
                             移回持续跟进
                           </button>
                         ) : null}
-                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, `已完成「${todo.title}」`)}>
                           完成
                         </button>
                       </div>
@@ -1608,7 +1651,7 @@ export function TodayWorkbench({
                                   role="menu"
                                   aria-label="选择延后时间"
                                 >
-                                  {buildTodaySnoozePresets().map((preset) => (
+                                  {buildTodaySnoozePresets().map((preset, idx) => (
                                     <button
                                       key={preset.key}
                                       type="button"
@@ -1616,7 +1659,8 @@ export function TodayWorkbench({
                                       className="fmail-snooze-option"
                                       onClick={() => void handleSnoozeFocusMessage(msg.id, preset.iso)}
                                     >
-                                      {preset.label}
+                                      <span>{preset.label}</span>
+                                      {idx < 3 ? <kbd className="fmail-snooze-kbd">{idx + 1}</kbd> : null}
                                     </button>
                                   ))}
                                 </div>
@@ -1645,9 +1689,42 @@ export function TodayWorkbench({
 
               {todayTodos.length > 0 ? renderTodayTodosSection(true) : null}
               {renderFallbackSections(true)}
+              <div className="fmail-today-plan-strip" data-testid="fmail-today-plan-strip">
+                <span className="fmail-wb-item-meta">
+                  今日已承载 {todayLoadCount} / 5{data.counts?.completedTodayCount ? ` · 已完成 ${data.counts.completedTodayCount}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={onOpenPlan ?? onOpenBriefing}
+                >
+                  去规划今天 →
+                </button>
+              </div>
             </div>
 
             <aside className="fmail-today-detail" aria-label="今日事项详情" data-testid="fmail-today-detail">
+              {(() => {
+                const cockpitOrder: Array<{ kind: CockpitSelection['kind']; id: string }> = [
+                  ...focusMessages.map((m) => ({ kind: 'focus' as const, id: m.id })),
+                  ...urgentCommitments.map((c) => ({ kind: 'commitment' as const, id: c.id })),
+                  ...todayTodos.map((t) => ({ kind: 'todo' as const, id: t.id })),
+                  ...unreadFallbackMessages.map((m) => ({ kind: 'unread' as const, id: m.id })),
+                ];
+                const cockpitIdx = effectiveCockpit
+                  ? cockpitOrder.findIndex((it) => it.kind === effectiveCockpit.kind && it.id === effectiveCockpit.id)
+                  : -1;
+                const progressDone = data.counts?.completedTodayCount ?? 0;
+                const progressTotal = progressDone + todayTodos.length;
+                if (cockpitOrder.length === 0) return null;
+                return (
+                  <div className="fmail-today-progress-meta" data-testid="fmail-today-progress-meta">
+                    <span>{cockpitIdx >= 0 ? `${cockpitIdx + 1} / ${cockpitOrder.length}` : `1 / ${cockpitOrder.length}`}</span>
+                    <span> · </span>
+                    <span>今日进度 {progressDone}/{progressTotal}</span>
+                  </div>
+                );
+              })()}
               {selectedMail ? (
                 <>
                   <div className="fmail-wb-card-head">
@@ -1721,7 +1798,7 @@ export function TodayWorkbench({
                               role="menu"
                               aria-label="选择延后时间"
                             >
-                              {buildTodaySnoozePresets().map((preset) => (
+                              {buildTodaySnoozePresets().map((preset, idx) => (
                                 <button
                                   key={preset.key}
                                   type="button"
@@ -1732,7 +1809,8 @@ export function TodayWorkbench({
                                     void handleSnoozeFocusMessage(selectedFocus.id, preset.iso);
                                   }}
                                 >
-                                  {preset.label}
+                                  <span>{preset.label}</span>
+                                  {idx < 3 ? <kbd className="fmail-snooze-kbd">{idx + 1}</kbd> : null}
                                 </button>
                               ))}
                             </div>
@@ -1795,7 +1873,7 @@ export function TodayWorkbench({
                           className="fmail-btn fmail-btn-compact"
                           data-variant="accent"
                           disabled={busyId === selectedTodo.id}
-                          onClick={() => void handleTodoPatch(selectedTodo, { status: 'done' }, '已完成待办')}
+                          onClick={() => void handleTodoPatch(selectedTodo, { status: 'done' }, `已完成「${selectedTodo.title}」`)}
                         >
                           完成此待办
                         </button>
@@ -1819,7 +1897,7 @@ export function TodayWorkbench({
                               role="menu"
                               aria-label="延后待办"
                             >
-                              {todoSnoozePresets.map((preset) => (
+                              {todoSnoozePresets.map((preset, idx) => (
                                 <button
                                   key={preset.key}
                                   type="button"
@@ -1830,7 +1908,8 @@ export function TodayWorkbench({
                                     void handleTodoPatch(selectedTodo, { snoozedUntil: preset.iso, plannedFor: null }, `已延后至 ${preset.label}`);
                                   }}
                                 >
-                                  {preset.key === '2h' ? '今天稍后（2 小时后）' : preset.key === 'tomorrow9' ? '明天上午 09:00' : preset.label}
+                                  <span>{preset.key === '2h' ? '今天稍后（2 小时后）' : preset.key === 'tomorrow9' ? '明天上午 09:00' : preset.label}</span>
+                                  {idx < 3 ? <kbd className="fmail-snooze-kbd">{idx + 1}</kbd> : null}
                                 </button>
                               ))}
                               <div className="fmail-snooze-custom-row">
@@ -2116,7 +2195,7 @@ export function TodayWorkbench({
                       >
                         转为处理中
                       </button>
-                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, `已完成「${todo.title}」`)}>
                         完成
                       </button>
                     </div>
@@ -2158,7 +2237,7 @@ export function TodayWorkbench({
                     >
                       + 加入今天
                     </button>
-                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, `已完成「${todo.title}」`)}>
                       完成
                     </button>
                   </div>

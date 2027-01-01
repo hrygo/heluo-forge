@@ -22,6 +22,7 @@ const LOCAL_READ_ONLY_GET_EXACT = new Set([
   '/folders',
   '/messages',
   '/search',
+  '/workspace',
 ]);
 
 const LOCAL_READ_ONLY_GET_PATTERNS = [

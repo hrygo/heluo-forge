@@ -148,19 +148,39 @@ function saveActiveTab(accountId: string | undefined, tab: MailWorkspaceTab): vo
 
 function InlineToast({
   message,
+  kind,
+  expiresAt,
   actionLabel,
   onAction,
 }: {
   message: string;
+  kind?: string;
+  expiresAt?: number;
   actionLabel?: string;
   onAction?: () => void;
 }) {
   const toastRef = React.useRef<HTMLDivElement | null>(null);
   const lastMessageRef = React.useRef('');
   if (message) lastMessageRef.current = message;
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const hasCountdown = Boolean(message && kind === 'undo' && typeof expiresAt === 'number' && Number.isFinite(expiresAt));
+  React.useEffect(() => {
+    if (!hasCountdown || !expiresAt) return undefined;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const curr = Date.now();
+      setNowMs(curr);
+      if (curr >= expiresAt) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, hasCountdown]);
   const presence = useAnimatedPresence(Boolean(message), { exitMs: 100, elementRef: toastRef });
   const display = message || lastMessageRef.current;
   if (!presence.mounted || !display) return null;
+  const remainSec = hasCountdown && expiresAt ? Math.max(0, Math.ceil((expiresAt - nowMs) / 1000)) : null;
+  const resolvedActionLabel = actionLabel && remainSec !== null
+    ? `${actionLabel.replace(/[（(]\s*\d+\s*s\s*[）)]|[（(]\s*\d+\s*秒\s*[）)]/giu, '').trim()}（${remainSec}s）`
+    : actionLabel;
   return (
     <div
       ref={toastRef}
@@ -171,13 +191,13 @@ function InlineToast({
       aria-live="polite"
     >
       <span>{display}</span>
-      {actionLabel && onAction ? (
+      {resolvedActionLabel && onAction ? (
         <button
           type="button"
           className="fmail-btn fmail-btn-compact"
           onClick={onAction}
         >
-          {actionLabel}
+          {resolvedActionLabel}
         </button>
       ) : null}
     </div>
@@ -397,9 +417,11 @@ export function App({
     hitCodes: string[];
     findings: Array<Record<string, unknown>>;
     mode?: 'new' | 'current';
+    forceNewSession?: boolean;
     intent?: string;
     sessionId?: string | null;
   } | null>(null);
+  const [hasLinkedSession, setHasLinkedSession] = React.useState(false);
   const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
   const [linkedOpenTodos, setLinkedOpenTodos] = React.useState<LinkedTodoItem[]>([]);
   const [entityShelf, setEntityShelf] = React.useState<{
@@ -1109,7 +1131,7 @@ export function App({
     }
   }, [store]);
 
-  const handleHandoffToChat = React.useCallback(async (message: MailDetail, confirmDlp = false) => {
+  const handleHandoffToChat = React.useCallback(async (message: MailDetail, confirmDlp = false, forceNewSession = false) => {
     setHandoffBusy(true);
     try {
       const res = await store.apiFetch<{
@@ -1136,6 +1158,7 @@ export function App({
             spamState: message.spamState,
             guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
             mode: 'read',
+            ...(forceNewSession ? { forceNewSession: true } : {}),
           })
           : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
         store.announce(
@@ -1156,7 +1179,7 @@ export function App({
         const findings = Array.isArray(res.details?.confirmFindings)
           ? res.details.confirmFindings.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
           : [];
-        setHandoffConfirmState({ message, hitCodes, findings });
+        setHandoffConfirmState({ message, hitCodes, findings, mode: 'new', forceNewSession });
       } else if (res.code === 'DLP_BLOCKED') {
         store.announce('邮件命中敏感安全阻断规则，无法交给主对话分析');
       } else {
@@ -1204,7 +1227,13 @@ export function App({
                   setActiveTab('mail');
                   if (inboxFolder) changeFolder(inboxFolder.id);
                 },
-              } : {}),
+              } : (added + updated > 0 ? {
+                actionLabel: '查看详情',
+                onAction: () => {
+                  setActiveTab('mail');
+                  if (activeFolderIdRef.current) void loadFolderMessages(activeFolderIdRef.current, null, false);
+                },
+              } : {})),
               expiresAt: Date.now() + 4500,
             });
           } else {
@@ -1553,22 +1582,43 @@ export function App({
             ...(msg.folderId ? { folderId: msg.folderId } : {}),
             subject: msg.subject || '（无主题）',
             spamState: msg.spamState,
+            fromEmail: msg.from?.email ?? null,
           }, resolvedSid);
         }
         const embeddedEnabled = store.getSnapshot().bootstrap?.settings?.embeddedChatEnabled !== false;
+        const curEmbedded = store.getSnapshot().embeddedChat;
         const canEmbed = Boolean(panelActive && embeddedEnabled && embeddedChatBridge?.isAvailable() && typeof store.handoffToSession === 'function');
-        const outcome = canEmbed
-          ? await store.handoffToSession!({
-            ...handoffPayload,
-            messageId: msg.id,
-            ...(msg.folderId ? { folderId: msg.folderId } : {}),
-            subject: msg.subject || '（无主题）',
-            spamState: msg.spamState,
-            guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
-            mode: 'read',
-            source: 'context-menu',
-          })
-          : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
+        let outcome: 'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable';
+        if (canEmbed && curEmbedded?.open && curEmbedded.sessionId && curEmbedded.status !== 'recovery') {
+          store.setEmbeddedChatState?.({
+            open: true,
+            ...(msg.spamState === 'clean' ? {
+              linkedMessageId: msg.id,
+              linkedFolderId: msg.folderId ?? null,
+              linkedSubject: msg.subject || '（无主题）',
+            } : {}),
+            pendingPrompt: handoffPayload.prompt,
+            pendingShortPrompt: handoffPayload.shortPrompt ?? null,
+            pendingReference: handoffPayload.reference ?? null,
+            pendingPromptNonce: (curEmbedded.pendingPromptNonce ?? 0) + 1,
+            status: 'ready',
+            error: null,
+          });
+          outcome = 'embedded';
+        } else {
+          outcome = canEmbed
+            ? await store.handoffToSession!({
+              ...handoffPayload,
+              messageId: msg.id,
+              ...(msg.folderId ? { folderId: msg.folderId } : {}),
+              subject: msg.subject || '（无主题）',
+              spamState: msg.spamState,
+              guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
+              mode: 'read',
+              source: 'context-menu',
+            })
+            : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
+        }
         if (outcome === 'draft') {
           store.openChatView?.();
         }
@@ -1690,7 +1740,7 @@ export function App({
       return;
     }
     if (actionId === 'handoff_new') {
-      await handleHandoffToChat(msg, false);
+      await handleHandoffToChat(msg, false, true);
       return;
     }
     if (actionId === 'handoff_current' || actionId === 'extract_todos') {
@@ -1758,6 +1808,25 @@ export function App({
       cancelled = true;
     };
   }, [isConnected, detail?.id, detail?.spamState, store, syncVersion]);
+
+  React.useEffect(() => {
+    if (!isConnected || !detail?.id || detail.spamState !== 'clean' || typeof store.getMessageSessionLink !== 'function') {
+      setHasLinkedSession(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const msgId = detail.id;
+    void store.getMessageSessionLink(msgId)
+      .then((link) => {
+        if (!cancelled) setHasLinkedSession(Boolean(link?.sessionId));
+      })
+      .catch(() => {
+        if (!cancelled) setHasLinkedSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, detail?.id, detail?.spamState, snap.embeddedChat?.sessionId, store]);
 
   const handleConfirmLinkedTodos = React.useCallback(async (
     msg: MailDetail,
@@ -2055,7 +2124,9 @@ export function App({
     const nav = store.consumeNavigation?.() ?? null;
     if (!nav) return;
     if (!isConnected) {
-      if (nav.messageId && !nav.composeReplyMessageId && !nav.openComposeNew && !nav.openDrafts && !nav.draftId && !nav.openBriefing && (!nav.view || nav.view === 'mail')) {
+      if (nav.openGlobalSearch) {
+        setGlobalSearchOpen(true);
+      } else if (nav.messageId && !nav.composeReplyMessageId && !nav.openComposeNew && !nav.openDrafts && !nav.draftId && !nav.openBriefing && (!nav.view || nav.view === 'mail')) {
         openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
       } else {
         store.announce('当前为本机只读模式，重新验证邮箱后可使用该功能');
@@ -2071,7 +2142,6 @@ export function App({
     }
     if (nav.openBriefing) openBriefingDrawer('briefing');
     if (nav.openGlobalSearch) {
-      setActiveTab('mail');
       setGlobalSearchOpen(true);
       return;
     }
@@ -2387,6 +2457,8 @@ export function App({
       {!snap.globalToastMounted ? (
         <InlineToast
           message={snap.toastItem?.message || snap.statusMessage}
+          kind={snap.toastItem?.kind}
+          expiresAt={snap.toastItem?.expiresAt ?? undefined}
           actionLabel={snap.toastItem?.actionLabel}
           onAction={snap.toastItem?.onAction
             ? () => {
@@ -2516,7 +2588,8 @@ export function App({
               data-active={snap.embeddedChat?.open ? 'true' : 'false'}
               aria-pressed={Boolean(snap.embeddedChat?.open)}
               aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
-              title={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
+              title={!isConnected ? '重新验证邮箱后可使用小原对话' : (snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话')}
+              disabled={!isConnected}
               data-testid="fmail-topbar-embedded-chat-btn"
               onClick={() => {
                 const cur = store.getSnapshot().embeddedChat;
@@ -3123,7 +3196,8 @@ export function App({
             supportsNativeFileActions={supportsNativeFileActions}
             supportsRecall={isConnected && supportsRecall}
             positionIndex={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
-            positionTotal={messages.length}
+            positionTotal={displayFolderTotal}
+            hasLinkedSession={hasLinkedSession}
             trustedImageSenders={trustedImageSenders}
             onTrustImageSender={isConnected ? ((email) => void handleTrustImageSender(email)) : undefined}
             togglingRead={togglingRead}
@@ -3180,74 +3254,6 @@ export function App({
         </section>
       </main>
       )}
-      </div>
-      <MailEmbeddedChatPane
-        store={store}
-        bridge={embeddedChatBridge}
-        SessionProvider={SessionProvider}
-        renderSlot={renderSlot}
-        activeMessage={detail ? {
-          id: detail.id,
-          folderId: detail.folderId,
-          subject: detail.subject,
-          spamState: detail.spamState,
-        } : null}
-      />
-      </div>
-
-      <BriefingDrawer
-        open={briefingOpen}
-        store={store}
-        initialMode={briefingInitialMode}
-        onClose={() => setBriefingOpen(false)}
-        onOpenMessage={openMessageFromOtherView}
-        onPlanChanged={() => setSyncVersion((v) => v + 1)}
-        onOpenWaiting={() => {
-          setActiveTab('today');
-          setTodaySubTab('waiting');
-          setTodaySubTabNonce((n) => n + 1);
-        }}
-      />
-
-      <GlobalSearchModal
-        open={globalSearchOpen}
-        store={store}
-        readOnly={isLocalReadOnly}
-        initialQuery={globalSearchInitialQuery}
-        onClose={() => {
-          setGlobalSearchOpen(false);
-          setGlobalSearchInitialQuery('');
-        }}
-        onOpenMessage={openMessageFromOtherView}
-        onOpenTodos={(todoId) => {
-          setActiveTab('todos');
-          setFocusTodoId(todoId ?? null);
-        }}
-        onOpenKnowledge={(cardId) => {
-          setActiveTab('knowledge');
-          setFocusCardId(cardId ?? null);
-        }}
-        onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
-        onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
-      />
-
-      <HandoffConfirmDialog
-        open={Boolean(handoffConfirmState)}
-        hitCodes={handoffConfirmState?.hitCodes ?? lastHandoffConfirmRef.current?.hitCodes ?? []}
-        findings={handoffConfirmState?.findings ?? lastHandoffConfirmRef.current?.findings ?? []}
-        busy={handoffBusy}
-        onCancel={() => setHandoffConfirmState(null)}
-        onConfirm={() => {
-          const st = handoffConfirmState;
-          if (!st?.message) return;
-          if (st.mode === 'current') {
-            void handleHandoffCurrentToChat(st.message, true, st.intent, st.sessionId);
-          } else {
-            void handleHandoffToChat(st.message, true);
-          }
-        }}
-      />
-
       {composeDraft ? (
         <Compose
           key={composeDraft.draftId || 'new-unsaved'}
@@ -3343,6 +3349,73 @@ export function App({
           }}
         />
       ) : null}
+      </div>
+      <MailEmbeddedChatPane
+        store={store}
+        bridge={embeddedChatBridge}
+        SessionProvider={SessionProvider}
+        renderSlot={renderSlot}
+        activeMessage={detail ? {
+          id: detail.id,
+          folderId: detail.folderId,
+          subject: detail.subject,
+          spamState: detail.spamState,
+        } : null}
+      />
+      </div>
+
+      <BriefingDrawer
+        open={briefingOpen}
+        store={store}
+        initialMode={briefingInitialMode}
+        onClose={() => setBriefingOpen(false)}
+        onOpenMessage={openMessageFromOtherView}
+        onPlanChanged={() => setSyncVersion((v) => v + 1)}
+        onOpenWaiting={() => {
+          setActiveTab('today');
+          setTodaySubTab('waiting');
+          setTodaySubTabNonce((n) => n + 1);
+        }}
+      />
+
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        store={store}
+        readOnly={isLocalReadOnly}
+        initialQuery={globalSearchInitialQuery}
+        onClose={() => {
+          setGlobalSearchOpen(false);
+          setGlobalSearchInitialQuery('');
+        }}
+        onOpenMessage={openMessageFromOtherView}
+        onOpenTodos={(todoId) => {
+          setActiveTab('todos');
+          setFocusTodoId(todoId ?? null);
+        }}
+        onOpenKnowledge={(cardId) => {
+          setActiveTab('knowledge');
+          setFocusCardId(cardId ?? null);
+        }}
+        onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+        onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
+      />
+
+      <HandoffConfirmDialog
+        open={Boolean(handoffConfirmState)}
+        hitCodes={handoffConfirmState?.hitCodes ?? lastHandoffConfirmRef.current?.hitCodes ?? []}
+        findings={handoffConfirmState?.findings ?? lastHandoffConfirmRef.current?.findings ?? []}
+        busy={handoffBusy}
+        onCancel={() => setHandoffConfirmState(null)}
+        onConfirm={() => {
+          const st = handoffConfirmState;
+          if (!st?.message) return;
+          if (st.mode === 'current') {
+            void handleHandoffCurrentToChat(st.message, true, st.intent, st.sessionId);
+          } else {
+            void handleHandoffToChat(st.message, true, Boolean(st.forceNewSession));
+          }
+        }}
+      />
 
       <DraftsPanel
         open={draftsOpen}

@@ -6,7 +6,7 @@
 
 ## 固定代码基线
 
-离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」与页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约、`scripts/changelog.mjs` `alpha` 基线预检修复、回复抽屉/引用链接交接/速览浮层反馈整改，以及 F24 对话待办行动卡/冷层只读澄清指引与 F25 `officeKit` 高保真及旧版 Office 预览；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2027-01-01；代码基线：`origin/alpha`（`a52dc02cd`，叠加 PR `#1484`）及当前分支 `fix/1311-stitch-100pct-parity`（F1–F30 Stitch 30 屏全量对齐整改，SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
@@ -90,6 +90,17 @@
 - **本地预览双主题复核证据**（`http://127.0.0.1:4179/`，`1280×860`，亮暗双主题，`0` 控制台错误、`0` 页面错误）：`对话宿主` 视图中 F24 两张行动卡（未执行与 `#todo_demo5678` 已对账回执）及 F22 四态卡片无裁切无双边框无横向溢出；`小原邮件` 视图核验 `m_101` 阅读器 AI 星芒 + `小原` 按钮 `title="问小原 · 总结或拟稿"`，展开附件打开 `预算测算说明.doc` 灯箱确认 `Word 文档（旧版） · 82 KB`、绿条 `高保真只读预览 · 宏已禁用`、琥珀条 `本机缺少字体（方正仿宋），已自动代渲染 · 原文件未修改` 与 PDF `<iframe>` 严格纵向堆叠，切换 `架构评审要点.docx` 确认模式切换与高保真视图正常；复核后已停服并确认 `4179` 端口无残留监听。
 - **已知预览观察项与证据边界**：本地模拟预览使用的合成最小 PDF 未含 `xref` 表，测试 webview 内 `<iframe>` 区域显示为深色实心矩形（真实渲染依赖 DSH 桌面 Electron Chromium 与 LibreOfficeKit 产出的完整 PDF）；另观察到预览台 `1280px` 下 `小原邮件` `<h1>` 右缘与 `收发箱` 胶囊略重叠（既有预览壳布局现象，未在本轮变更）。`040G-Q2` 问答卡零授权书面裁决及 macOS / Windows / 银河麒麟真实 `officeKit` 三端探针仍待完成。
 - **Stitch 状态同步**：项目 `2902248921727723040` 的 `docs/dsh-mail-full-optimization-plan.md` 与 `F22`–`F27` 6 枚画布节点标题已同步更新，离线代码状态标为 `[已实现]` 并保留真实桌面、企业 M2、`040G-Q2` 与三端探针待验声明。
+
+## F1–F30 Stitch 30 屏全量对齐整改（2027-01-01，离线与预览验证）
+
+基于 `origin/alpha`（`a52dc02cd`）逐屏对照 Stitch 项目 `2902248921727723040` 完成三批整改（未新增 npm 依赖，`src/routes.mjs` 维持 `292` 行，`< 300`）：
+
+- **P0 阻断修复（Wave A）**：`QuickOverlay` 紧凑视口高度与列表保底（`>= 180px`）、快捷芯片单行宽度修复（`.fmail-quick-bento-card.fmail-quick-bento-chip` 恢复 `width: auto; flex: 0 0 auto`）；`send-coordinator.mjs` 的 `getSendJob` 回填权威 `sentMessageId`；`MailSendLifecycleCard` 接入有界退避轮询、两步权威撤回（`POST /messages/:sentMessageId/recall-requests` → `POST /recall-requests/:id/confirm`）、缺 `sentMessageId` 时回退已发送目录按钮及四态完整性（`cc`/`sentAt`/诚实提示/断连保护/`openInRightPane` 持久化）。
+- **Host / Domain / Client 与 UI 对齐（Wave B）**：`tools.mjs` 补齐 `viewCounts.today`、`promotedRisks` 与 7 工具 `timeoutMs`；`today.mjs` 补齐 `completedTodayCount`；`local-readonly.mjs` 暴露 `GET /workspace`；`action-cards.mjs` 与 `index.mjs` 对断连写请求拒收 `access-denied`；`briefing-schedule.mjs` 保留 `lastDelivery`。`client.ts` 完成 `IconBookRules`/`IconCheckCircle`、`openTabIn` 提示、`toggleRightPane` 去重、`notifySafeListsChanged`、`environments.getSnapshot()` 规整、无强切视图的 `globalSearch`、`MailRefIconEntry` 类型图标及 `turnTail` `inject: (sessionId) => ({ sessionId })` 与 `latestTurnSeqBySession` 去重。UI 与 CSS 完成 `Compose` 并排位置与 `--fmail-compose-width`、`ComposeRichEditor` 格式高亮、`App.tsx`/`Settings.tsx`/`BriefingDrawer.tsx`/`TodayWorkbench.tsx`/`TodosPanel.tsx`/`GlobalSearchModal.tsx`/`MailRightPane.tsx`/`MailInputDock.tsx`/`MailActionCardBody.tsx`/`AttachmentLightbox.tsx` 对齐，保留用户已确认的附件默认折叠、零预建草稿（`MailAssistantActions.tsx` 仅同步读 `linked?.fromEmail`）与 `<= 720px` 隐藏 `.fmail-topbar-spacer` 规则；`MailEmbeddedChatPane.tsx` 对齐 `.fmail-root <= 920px` `ResizeObserver` 抽屉、`role="dialog"`/`aria-modal="true"`、`z-index: 500` 与 `全屏`/`收起` 按钮。
+- **P2 细节收口（Wave C）**：完成 `FolderPicker`、`Reader`、`ConnectCard`、`GlobalToast`、`MailChatCards`（含 `data-testid="fmail-dlp-confirm-card"` 直包、`风险提权` 与过期高亮）、`PriorityRulesPanel`、`SendJobStatus`、`native-triggers`/`native-commands`、`BriefingScheduleCard`、`MailList`、`MailUserTextReference` 与 `ComposerCapsule` 细节对齐，并新增 `test/unit/stitch-100pct-parity.test.mjs`（`5` 条回归用例）。
+- **离线验证与边界**：`@heluo/forge-plugin-mail` 构建、类型检查及全量单测 `310/310` 通过（`0` 失败、`0` 跳过），后续 4 项预览样式修复后复跑 `build && check && node --test design-tokens.test.mjs capsule-overlay.test.mjs stitch-100pct-parity.test.mjs`（`16/16` 通过）；`pnpm run check:context` 增量 `office=0 dev=0 (changed items: 0)`。
+- **本地模拟预览双轮复核**（`http://127.0.0.1:4179/`，`0` 控制台错误、`0` 页面错误）：Round 1 通过 `小原邮件`/`收发箱` `15.0px` 间距、筛选弹层 5 项零溢出、`Compose` 顶边贴齐与 `/` 菜单无裁切、`.fmail-quick-list` `180.99px`、`Esc 逐级退栈`，并暴露 4 项缺陷（紧凑快捷芯片拉宽至 `496px`、`820×860` 顶栏重叠 `25.7px`、预览缺 mock handler 导致抽屉未挂载、`MailRightPane` `× 收起` 贴边）。修复重启并补齐 `dev/serve-preview.mjs` 抽屉 mock 状态后，Round 2 全部复核通过：`1280×600` 5 枚快捷芯片单行 `146.4–152.0px`、`.fmail-quick-list` `180.99px`；`820×860` 顶栏两行间距 `11.0px` 零重叠；`820×860` 抽屉挂载 `role="dialog"`、`aria-modal="true"`、`收起` 按钮及 `z-index: 500 < 1000`（注：独立预览态 `bridge` 为 `null`，不渲染依赖宿主的 `全屏` 按钮，仅展示降级文案）；`1280×860` `MailRightPane` `× 收起` 右内边距 `12.0px` 无裁切。复核后已停止预览进程并确认 `4179` 端口无残留监听。
+- **证据边界**：本节仍属离线单测与本地模拟预览证据，不替代真实桌面宿主、真实企业 IAM、真实 Coremail XT5 或三端 `officeKit` 实机联调。
 
 ## 未验项（真实企业环境与桌面宿主实机）
 

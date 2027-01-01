@@ -2,6 +2,7 @@ import * as React from 'react';
 import { IconAlertTriangle, IconClock, IconMail, IconSparkles, IconX } from './icons.tsx';
 import {
   resolveMailAccess,
+  selectChatSendCard,
   selectHandoffGuidance,
   type MailSharedStore,
   type SendJobSnapshot,
@@ -131,6 +132,16 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
       if (res.ok) {
         store.announce('已撤销本次发送，草稿已保留');
         store.setSummaryCounts?.({ relayBanner: null });
+        const curCard = selectChatSendCard(store.getSnapshot(), sessionId);
+        if (curCard && curCard.phase === 'undo_countdown' && curCard.sendJobId === relay.id) {
+          store.setChatSendCard?.({
+            ...curCard,
+            phase: 'draft',
+            sendJobId: undefined,
+            cancelBefore: null,
+            updatedAt: Date.now(),
+          }, sessionId);
+        }
         await store.refreshBootstrap();
       } else {
         store.announce('撤销窗口可能已结束，请在小原邮件中查看发送状态');

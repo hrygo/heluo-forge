@@ -102,8 +102,16 @@ export function getSendJob(db, { accountId, jobId }) {
   ).get(accountId, jobId);
   if (!row) throw new MailError('NOT_FOUND');
   const evidence = db.prepare(
-    'SELECT kind, observed_at AS observedAt FROM mail_sent_evidence WHERE account_id = ? AND job_id = ?',
+    'SELECT kind, server_message_id AS serverMessageId, observed_at AS observedAt FROM mail_sent_evidence WHERE account_id = ? AND job_id = ?',
   ).get(accountId, jobId);
+  const sentRow = evidence?.serverMessageId
+    ? db.prepare(
+      `SELECT message_id AS messageId
+       FROM mail_message
+       WHERE account_id = ? AND server_mid = ? AND direction = 'outbound'
+       LIMIT 1`,
+    ).get(accountId, evidence.serverMessageId)
+    : null;
   return {
     id: row.id,
     state: row.state,
@@ -114,6 +122,7 @@ export function getSendJob(db, { accountId, jobId }) {
     digest: row.digest,
     errorCode: row.errorCode ?? null,
     sentAt: row.sentAt ?? null,
+    sentMessageId: sentRow?.messageId ?? null,
     subject: typeof row.subject === 'string' ? row.subject : '',
     recipientCount: countRecipients(row.toJson, row.ccJson, row.bccJson),
     reconcile: row.reconcileCheckedAt || evidence

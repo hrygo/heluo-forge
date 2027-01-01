@@ -573,6 +573,7 @@ export function apply(ctx, rawConfig = {}) {
   const mailActionCardKind = createMailActionCardKind({
     db,
     resolveIdentity: resolveLiveIamAccount,
+    isConnected: isConnectedForAccount,
     ensureBinding: (identity) => {
       ensureAccountBinding(db, {
         accountId: identity.accountId,

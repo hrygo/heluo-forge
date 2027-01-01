@@ -315,8 +315,8 @@ test('client.ts inserts native ReferenceChipNode via addReferences + concise pro
 
 test('all DSH native AI entry points unify label to AI star + 小原 with Scheme C macOS short-verb tooltips', () => {
   const uiChecks = [
-    ['src/ui/App.tsx', ["aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}", "title={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}"]],
-    ['src/ui/Reader.tsx', ['title="问小原 · 总结或拟稿"', 'aria-label="问小原 · 总结或拟稿"', "<span>{handoffBusy ? '检查中…' : '小原'}</span>"]],
+    ['src/ui/App.tsx', ["aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}", "title={!isConnected ? '重新验证邮箱后可使用小原对话' : (snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话')}"]],
+    ['src/ui/Reader.tsx', ["title={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}", "aria-label={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}", "<span>{handoffBusy ? '检查中…' : '小原'}</span>"]],
     ['src/ui/QuickOverlay.tsx', ['title="问小原 · 总结或拟稿"', 'aria-label="问小原 · 总结或拟稿"', '<span>小原</span>']],
     ['src/ui/BriefingDrawer.tsx', ['title="问小原 · 解读晨报"', 'aria-label="问小原 · 解读晨报"', '<span>小原</span>']],
     ['src/ui/TodosPanel.tsx', ['title="问小原 · 协助推进"', 'aria-label="问小原 · 协助推进"', '<span>小原</span>']],

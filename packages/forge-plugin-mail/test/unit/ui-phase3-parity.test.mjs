@@ -475,7 +475,7 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
   assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-compose-preview' }));
 
   // Saving draft clears sessionStorage backup.
-  const saveBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '保存草稿');
+  const saveBtn = renderer.root.findAllByType('button').find((b) => collectText(b).includes('存草稿'));
   await act(async () => { saveBtn.props.onClick(); });
   assert.equal(memStorage.has('fmail_draft_backup:acc_p3:dr_p3'), false);
 

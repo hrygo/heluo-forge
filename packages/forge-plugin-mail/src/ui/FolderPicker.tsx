@@ -119,7 +119,7 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
         type="button"
         className="fmail-btn fmail-folder-trigger"
         data-open={open ? 'true' : 'false'}
-        title={active ? (typeof active.unreadCount === 'number' && active.unreadCount > 0 ? `${active.name}（${active.unreadCount} 封未读）` : active.name) : '选择文件夹'}
+        title={active ? (typeof active.unreadCount === 'number' && active.unreadCount > 0 ? `${active.name}（${active.unreadCount} 封未读${typeof active.totalCount === 'number' ? ` / 共 ${active.totalCount} 封` : ''}）` : (typeof active.totalCount === 'number' ? `${active.name}（共 ${active.totalCount} 封）` : active.name)) : '选择文件夹'}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}

@@ -161,36 +161,72 @@ export function MailSendLifecycleCard({
   }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
 
   React.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !card.sendJobId) return;
-    if (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs) return;
-    if (settledJobIdRef.current === card.sendJobId) return;
+    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !card.sendJobId) return undefined;
+    if (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs) return undefined;
+    if (settledJobIdRef.current === card.sendJobId) return undefined;
     settledJobIdRef.current = card.sendJobId;
     const jobId = card.sendJobId;
-    void (async () => {
+    let cancelled = false;
+    let timer: number | null = null;
+    const MAX_ATTEMPTS = 15;
+
+    const poll = async (attempt: number) => {
+      if (cancelled || !mountedRef.current) return;
       const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(jobId)}`);
-      if (!mountedRef.current || !res.ok) return;
-      const state = res.data.state;
-      if (state === 'sent') {
-        store.setSummaryCounts?.({ relayBanner: null });
-        updateCard({ ...card, phase: 'sent', updatedAt: Date.now() });
-      } else if (state === 'cancelled' || state === 'expired_unsent') {
-        store.setSummaryCounts?.({ relayBanner: null });
-        updateCard({ ...card, phase: 'draft', sendJobId: undefined, cancelBefore: null, updatedAt: Date.now() });
-      } else if (state === 'sent_unknown') {
-        updateCard({ ...card, phase: 'sent_unknown', updatedAt: Date.now() });
-      } else if (state === 'failed_known') {
-        store.setSummaryCounts?.({ relayBanner: null });
-        updateCard({
-          ...card,
-          phase: 'blocked',
-          errorCode: res.data.errorCode ?? 'SEND_FAILED',
-          reasonText: '发送未能完成，内容已保留在草稿箱，可修改后重试。',
-          confirmationId: null,
-          challenges: undefined,
-          updatedAt: Date.now(),
-        });
+      if (cancelled || !mountedRef.current) return;
+      if (res.ok) {
+        const state = res.data.state;
+        if (state === 'sent') {
+          store.setSummaryCounts?.({ relayBanner: null });
+          updateCard({
+            ...card,
+            phase: 'sent',
+            sentMessageId: res.data.sentMessageId ?? null,
+            sentAt: res.data.sentAt ?? null,
+            updatedAt: Date.now(),
+          });
+          return;
+        }
+        if (state === 'cancelled' || state === 'expired_unsent') {
+          store.setSummaryCounts?.({ relayBanner: null });
+          updateCard({ ...card, phase: 'draft', sendJobId: undefined, cancelBefore: null, updatedAt: Date.now() });
+          return;
+        }
+        if (state === 'sent_unknown') {
+          updateCard({
+            ...card,
+            phase: 'sent_unknown',
+            sentMessageId: res.data.sentMessageId ?? null,
+            sentAt: res.data.sentAt ?? null,
+            updatedAt: Date.now(),
+          });
+          return;
+        }
+        if (state === 'failed_known') {
+          store.setSummaryCounts?.({ relayBanner: null });
+          updateCard({
+            ...card,
+            phase: 'blocked',
+            errorCode: res.data.errorCode ?? 'SEND_FAILED',
+            reasonText: '发送未能完成，内容已保留在草稿箱，可修改后重试。',
+            confirmationId: null,
+            challenges: undefined,
+            updatedAt: Date.now(),
+          });
+          return;
+        }
       }
-    })();
+      if (attempt < MAX_ATTEMPTS) {
+        const delay = Math.min(2000, 300 + attempt * 150);
+        timer = window.setTimeout(() => { void poll(attempt + 1); }, delay);
+      }
+    };
+
+    void poll(0);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [cancelBeforeMs, card, isReadOnlyOverride, now, store, updateCard]);
 
   if (snap.iamDenied || conflictDetected || !card) return null;
@@ -525,18 +561,35 @@ export function MailSendLifecycleCard({
 
   const handleConfirmRecall = async () => {
     if (busy || !card.sendJobId) return;
+    if (!card.sentMessageId) {
+      setRecallConfirmOpen(false);
+      setNote('已发送邮件尚未同步至本地，请前往发件箱同步后发起撤回。');
+      setNoteTone('warn');
+      return;
+    }
     setBusy(true);
     setNote('');
     try {
-      const res = await store.apiFetch<MailRecallRequest>('/recall-requests', {
-        method: 'POST',
-        body: JSON.stringify({ messageId: card.sourceMessageId ?? card.sendJobId }),
-      });
+      const created = await store.apiFetch<MailRecallRequest>(
+        `/messages/${encodeURIComponent(card.sentMessageId)}/recall-requests`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (!mountedRef.current) return;
+      if (!created.ok || !created.data?.id) {
+        setRecallConfirmOpen(false);
+        setNote('发起撤回失败，请前往发件箱同步后核对。');
+        setNoteTone('warn');
+        return;
+      }
+      const confirmed = await store.apiFetch<MailRecallRequest>(
+        `/recall-requests/${encodeURIComponent(created.data.id)}/confirm`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
       if (!mountedRef.current) return;
       setRecallConfirmOpen(false);
-      if (res.ok) {
-        setRecallState(res.data.state);
-        if (res.data.state === 'recalled') {
+      if (confirmed.ok) {
+        setRecallState(confirmed.data.state);
+        if (confirmed.data.state === 'recalled') {
           setNote('邮件已撤回。');
           setNoteTone('ok');
         } else {
@@ -563,13 +616,28 @@ export function MailSendLifecycleCard({
         prefillSource: 'manual',
         prefillNonce: Date.now(),
       }, sessionId);
-    } else {
-      store.openRightPane?.({
-        mode: 'compose',
-        ...(card.draftId ? { draftId: card.draftId } : {}),
-        subject: card.subject,
-      }, sessionId);
+      return;
     }
+    if (card.draftId) {
+      store.openRightPane?.({ mode: 'compose', draftId: card.draftId, subject: card.subject }, sessionId);
+      return;
+    }
+    void (async () => {
+      const persisted = await ensurePersistedAndPatch(card.to, card.subject, card.text);
+      if (!mountedRef.current) return;
+      if (persisted?.draftId) {
+        updateCard({
+          ...card,
+          draftId: persisted.draftId,
+          revision: persisted.revision,
+          draftDigest: persisted.draftDigest,
+          updatedAt: Date.now(),
+        });
+        store.openRightPane?.({ mode: 'compose', draftId: persisted.draftId, subject: persisted.subject }, sessionId);
+      } else {
+        store.openRightPane?.({ mode: 'compose', subject: card.subject }, sessionId);
+      }
+    })();
   };
 
   const totalUndoMs = Math.max(1000, Number(card.undoWindowMs ?? 4500) || 4500);
@@ -670,7 +738,12 @@ export function MailSendLifecycleCard({
                 <span>{card.subject || '（无主题）'}</span>
               </div>
               <p className="fmail-send-card-excerpt">{card.text || '（暂无正文摘要）'}</p>
-              {card.attachmentCount && card.attachmentCount > 0 ? (
+              {card.attachments && card.attachments.length > 0 ? (
+                <div className="fmail-chat-card-meta">
+                  <IconPaperclip size={11} />{' '}
+                  {card.attachments.map((att) => att.fileName).join('、')}
+                </div>
+              ) : card.attachmentCount && card.attachmentCount > 0 ? (
                 <span className="fmail-auth-pill fmail-wb-card-title-row">
                   <IconPaperclip size={11} />
                   <span>{card.attachmentCount} 个附件</span>
@@ -733,9 +806,10 @@ export function MailSendLifecycleCard({
         <>
           <p className="fmail-chat-card-meta">
             {card.phase === 'sent'
-              ? `已提交至邮件服务器（${card.to.join('、') || '收件人'} · ${card.subject || '（无主题）'}）。`
+              ? `已提交至邮件服务器（${card.to.join('、') || '收件人'}${card.cc && card.cc.length > 0 ? ` · 抄送：${card.cc.join('、')}` : ''} · ${card.subject || '（无主题）'}${card.sentAt ? ` · ${card.sentAt}` : ''}）。`
               : '服务器回执超时，暂无法确认是否已投递成功，请勿盲目重发。'}
           </p>
+          <p className="fmail-chat-card-note">撤回结果取决于对方邮件服务器与是否已读；未同步时请先在发件箱同步。</p>
           {recallConfirmOpen ? (
             <div className="fmail-send-inline-confirm" role="alert" data-testid="fmail-send-recall-confirm">
               <span>确认发起撤回？撤回结果取决于对方邮件服务器与是否已读。</span>
@@ -766,15 +840,28 @@ export function MailSendLifecycleCard({
                 核对发件箱
               </button>
               {card.phase === 'sent' && snap.bootstrap?.capabilities?.supportsRecall && recallState !== 'recalled' ? (
-                <button
-                  type="button"
-                  className="fmail-chat-btn"
-                  disabled={busy}
-                  onClick={() => setRecallConfirmOpen(true)}
-                >
-                  <IconUndoRecall size={12} />
-                  <span>撤回邮件</span>
-                </button>
+                card.sentMessageId ? (
+                  <button
+                    type="button"
+                    className="fmail-chat-btn"
+                    disabled={busy}
+                    onClick={() => setRecallConfirmOpen(true)}
+                  >
+                    <IconUndoRecall size={12} />
+                    <span>撤回邮件</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="fmail-chat-btn"
+                    onClick={() => {
+                      store.requestNavigation?.({ view: 'mail', folderId: 'sent' });
+                      store.openMailPanel?.();
+                    }}
+                  >
+                    前往发件箱同步后撤回
+                  </button>
+                )
               ) : null}
             </div>
           )}
@@ -793,7 +880,7 @@ export function MailSendLifecycleCard({
             </ul>
           ) : null}
           <div className="fmail-chat-card-actions">
-            {card.errorCode === 'SESSION_EXPIRED' ? (
+            {card.errorCode === 'SESSION_EXPIRED' || !access.isConnected ? (
               <button
                 type="button"
                 className="fmail-chat-btn"

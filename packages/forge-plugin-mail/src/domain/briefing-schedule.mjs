@@ -339,6 +339,17 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, w
       });
     }
 
+    let lastDelivery = normalizeDeliveryReceipt(saved?.lastDelivery) ?? normalizeDeliveryReceipt(existing?.lastDelivery);
+    if (!lastDelivery && saved?.id && typeof schedule.history === 'function') {
+      try {
+        const hist = await schedule.history({ id: saved.id, limit: 1 });
+        if (hist && typeof hist === 'object' && !hist.code && Array.isArray(hist.records)) {
+          lastDelivery = normalizeDeliveryReceipt(hist.records[0]);
+        }
+      } catch {
+        // Optional history lookup.
+      }
+    }
     appendAuditEvent(db, {
       at: nowIso,
       accountId,
@@ -346,7 +357,7 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, w
       action: 'briefing.schedule.upsert',
       outcome: 'ok',
     });
-    return { supported: true, task: projectTask(saved) };
+    return { supported: true, task: projectTask({ ...saved, lastDelivery }) };
   } catch (err) {
     if (err instanceof MailError) throw err;
     throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-error' } });

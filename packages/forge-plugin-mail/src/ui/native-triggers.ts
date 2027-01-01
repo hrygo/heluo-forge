@@ -51,6 +51,7 @@ export interface MailReferenceDescriptor {
   ref: string;
   label?: string;
   appearance?: 'session' | 'file' | 'folder';
+  icon?: 'mail' | 'todo' | 'knowledge';
   clipboardText?: string;
 }
 
@@ -138,10 +139,12 @@ function formatSerializeError(code: string, details?: Record<string, unknown>): 
 export function createMailReferenceTriggerSource({
   store,
   icon,
+  icons,
   isAvailable = () => true,
 }: {
   store: MailSharedStore;
   icon?: React.ComponentType<{ size?: number; className?: string }>;
+  icons?: Partial<Record<'message' | 'todo' | 'knowledge', React.ComponentType<{ size?: number; className?: string }>>>;
   isAvailable?: () => boolean;
 }) {
   const byCandidate = new WeakMap<object, MailReferenceItem>();
@@ -237,11 +240,12 @@ export function createMailReferenceTriggerSource({
         const detail = [item.badge, item.subtitle, item.meta].filter(Boolean).join(' · ');
         // Keep `name` human-readable and omit a mismatched `label` so host MenuView
         // never renders raw internal `forge-mail:...` identifiers as `itemAlias`.
+        const itemIcon = icons?.[item.kind] ?? icon;
         const candidate: MailTriggerCandidate = {
           name: item.title || '（无主题）',
           ...(detail ? { description: detail } : {}),
           section: sectionLabel,
-          ...(icon ? { icon } : {}),
+          ...(itemIcon ? { icon: itemIcon } : {}),
           value: JSON.stringify({ kind: 'mail-item', ref: item.ref }),
         };
         byCandidate.set(candidate, item);
@@ -268,12 +272,14 @@ export function createMailReferenceTriggerSource({
         ?? byRef.get(candidate.name);
       if (!item || !parseRef(item.ref)) return undefined;
       const clipPrefix = item.categoryLabel ? `${item.categoryLabel}：` : '邮件引用：';
+      const iconKind = item.kind === 'todo' ? 'todo' : item.kind === 'knowledge' ? 'knowledge' : 'mail';
       return {
         insert: {
           source: MAIL_TRIGGER_SOURCE_NAME,
           ref: item.ref,
           label: item.title || '（无主题）',
           appearance: 'file',
+          icon: iconKind,
           clipboardText: `${clipPrefix}${item.title || '（无主题）'}`,
         },
       };

@@ -103,6 +103,10 @@ export function MailUserTextReference({
 
   const handleOpen = () => {
     if (kind === 'msg') {
+      store.setLinkedContext?.({
+        messageId: targetId,
+        subject: label,
+      }, sessionId);
       store.openRightPane?.({ mode: 'read', messageId: targetId }, sessionId);
       return;
     }

@@ -19,6 +19,7 @@ import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
 import { GlobalSearchModal } from './ui/GlobalSearchModal.tsx';
 import { GlobalToast } from './ui/GlobalToast.tsx';
+import { IconBookRules, IconCheckCircle } from './ui/icons.tsx';
 import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import {
@@ -746,6 +747,7 @@ export function createMailStore(
         return true;
       }
       if (options?.fallbackToMailPanel === false) {
+        emit({ statusMessage: '目标对话暂不可用，请切换至对应会话或打开“小原邮件”工作台查看' });
         return false;
       }
       emit({
@@ -778,11 +780,10 @@ export function createMailStore(
         }
       }
       if (typeof hooks.toggleRightPane === 'function' && hooks.toggleRightPane(sid)) return true;
-      const effectiveTarget = (sid ? snapshot.rightPaneTargetBySession?.[sid] : snapshot.rightPaneTarget) ?? scopedTarget;
-      if (typeof hooks.openRightPane === 'function' && effectiveTarget) {
-        return hooks.openRightPane(effectiveTarget, sid);
+      if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) {
+        emit({ statusMessage: '右侧伴读栏暂不可用，已切换至“小原邮件”工作台' });
+        return true;
       }
-      if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return true;
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
       return false;
     },
@@ -971,6 +972,9 @@ export function createMailStore(
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
       if (!next) hooks.onEmbeddedChatTeardown?.();
       emit({ embeddedChat: { ...cur, open: next } });
+    },
+    notifySafeListsChanged() {
+      emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -1828,8 +1832,18 @@ export function apply(ctx: SlotContext): void {
       let directory: string | null = typeof ws.path === 'string' && ws.path ? ws.path : null;
       const envId = ws.defaultEnvironmentId;
       if (envId && typeof workspacesRef?.environments?.getSnapshot === 'function') {
-        const env = workspacesRef.environments.getSnapshot().find((item) => item?.environmentId === envId);
-        const firstPath = env?.resources?.[0]?.path;
+        const rawEnvs = workspacesRef.environments.getSnapshot() as unknown;
+        const envList = Array.isArray(rawEnvs)
+          ? rawEnvs
+          : (rawEnvs && typeof rawEnvs === 'object' && Array.isArray((rawEnvs as { items?: unknown[] }).items)
+            ? (rawEnvs as { items: Array<Record<string, unknown>> }).items
+            : []);
+        const env = envList.find((item) => {
+          const rec = item as { environmentId?: unknown; id?: unknown };
+          return (rec?.environmentId ?? rec?.id) === envId;
+        }) as { resources?: Array<{ kind?: string; path?: string }> } | undefined;
+        const dirRes = env?.resources?.find((r) => (!r?.kind || r.kind === 'dir') && typeof r.path === 'string' && r.path);
+        const firstPath = dirRes?.path ?? env?.resources?.[0]?.path;
         if (typeof firstPath === 'string' && firstPath) directory = firstPath;
       }
       return {
@@ -2619,7 +2633,7 @@ export function apply(ctx: SlotContext): void {
             store.setQuickOverlayOpen?.(!snap.quickOverlayOpen);
           },
           globalSearch: () => {
-            store.requestNavigation?.({ view: 'mail', openGlobalSearch: true });
+            store.requestNavigation?.({ openGlobalSearch: true });
             store.openMailPanel?.();
           },
           compose: () => {
@@ -3223,11 +3237,18 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
-  function MailRefIconEntry(props: { size?: number; className?: string }) {
+  function MailRefIconEntry(props: { size?: number; className?: string; ref?: string; reference?: { ref?: string } }) {
+    const rawRef = String(props?.reference?.ref ?? props?.ref ?? '');
+    const iconSize = props?.size ?? 14;
+    const iconNode = rawRef.includes(':todo:')
+      ? React.createElement(IconCheckCircle, { size: iconSize })
+      : rawRef.includes(':knowledge:')
+        ? React.createElement(IconBookRules, { size: iconSize })
+        : React.createElement(MailIcon, { size: iconSize });
     return React.createElement(
       'span',
       { className: props?.className ? `fmail-ref-icon ${props.className}` : 'fmail-ref-icon' },
-      React.createElement(MailIcon, { size: props?.size ?? 14 }),
+      iconNode,
     );
   }
 
@@ -3282,14 +3303,35 @@ export function apply(ctx: SlotContext): void {
     return React.createElement('span', null, '小原邮件');
   }
 
-  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } }; sessionId?: string | null; isLast?: boolean }) {
-    const showSendCard = props?.isLast !== false;
+  const latestTurnSeqBySession = new Map<string, number>();
+  const turnSeqListeners = new Set<() => void>();
+
+  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } }; sessionId?: string | null; isLast?: boolean; seq?: number }) {
+    const sid = typeof props?.sessionId === 'string' && props.sessionId.trim() ? props.sessionId.trim() : null;
+    const seq = typeof props?.seq === 'number' && Number.isFinite(props.seq) ? props.seq : null;
+    const [maxSeq, setMaxSeq] = React.useState<number | null>(() => (sid ? (latestTurnSeqBySession.get(sid) ?? seq) : seq));
+    React.useEffect(() => {
+      if (!sid || seq === null) return undefined;
+      const prev = latestTurnSeqBySession.get(sid);
+      if (prev === undefined || seq > prev) {
+        latestTurnSeqBySession.set(sid, seq);
+        for (const fn of turnSeqListeners) fn();
+      }
+      const listener = () => setMaxSeq(latestTurnSeqBySession.get(sid) ?? seq);
+      turnSeqListeners.add(listener);
+      listener();
+      return () => {
+        turnSeqListeners.delete(listener);
+      };
+    }, [seq, sid]);
+    const isLatestBySeq = sid === null || seq === null || maxSeq === null || seq >= maxSeq;
+    const showSendCard = props?.isLast !== false && isLatestBySeq;
     return React.createElement(
       PluginErrorBoundary,
       { title: '小原邮件登录引导加载异常' },
       React.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
       showSendCard
-        ? React.createElement(MailSendLifecycleCard, { store, sessionId: props?.sessionId ?? null })
+        ? React.createElement(MailSendLifecycleCard, { store, sessionId: sid })
         : null,
     );
   }
@@ -3442,6 +3484,7 @@ export function apply(ctx: SlotContext): void {
         name: 'conversation.chat.turnTail',
         id: MAIL_AUTH_TURN_KEY,
         order: MAIL_AUTH_TURN_TAIL_ORDER,
+        inject: (sessionId: string) => ({ sessionId }),
       }, AuthTurnTailEntry);
       turnTailReady = true;
       syncChatTurnTailReady();
@@ -3615,6 +3658,8 @@ export function apply(ctx: SlotContext): void {
     store.setHandoffGuidance?.(null);
     sessionHandoffStore.clear();
     turnMetaById.clear();
+    latestTurnSeqBySession.clear();
+    turnSeqListeners.clear();
     for (const cleanup of cleanupListeners.splice(0)) {
       try {
         cleanup();

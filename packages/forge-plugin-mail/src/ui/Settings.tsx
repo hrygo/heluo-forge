@@ -225,6 +225,31 @@ export function Settings({ store }: SettingsProps) {
   }, [store]);
 
   React.useEffect(() => {
+    if ((!connected && !access.isLocalReadOnly) || snap.iamDenied) {
+      setCacheStats(null);
+      setCacheStatsError(false);
+      return undefined;
+    }
+    let cancelled = false;
+    void store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats')
+      .then((cRes) => {
+        if (cancelled) return;
+        if (cRes.ok) {
+          setCacheStats(cRes.data);
+          setCacheStatsError(false);
+        } else {
+          setCacheStatsError(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCacheStatsError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [access.isLocalReadOnly, accountId, connected, snap.iamDenied, store]);
+
+  React.useEffect(() => {
     if (!connected) {
       const defaults: MailSettings = {
         syncIntervalSec: 60,
@@ -244,25 +269,16 @@ export function Settings({ store }: SettingsProps) {
       setBindings([]);
       setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
       setCardNotice(null);
-      setCacheStats(null);
-      setCacheStatsError(false);
       return undefined;
     }
     let cancelled = false;
     void (async () => {
-      const [sRes, bRes, pRes, cRes] = await Promise.all([
+      const [sRes, bRes, pRes] = await Promise.all([
         store.apiFetch<MailSettings>('/settings'),
         store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings'),
         store.apiFetch<{ status: string; version: number | null; recipients: string[]; available: boolean }>('/protected-recipients'),
-        store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats').catch(() => null),
       ]);
       if (cancelled) return;
-      if (cRes && cRes.ok) {
-        setCacheStats(cRes.data);
-        setCacheStatsError(false);
-      } else {
-        setCacheStatsError(true);
-      }
       if (sRes.ok && !settingsDirtyRef.current) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
@@ -507,6 +523,7 @@ export function Settings({ store }: SettingsProps) {
           available: true,
         }));
         showNotice('已保存受保护收件人名单', 'ok', 'protected');
+        store.notifySafeListsChanged?.();
         void store.refreshBootstrap?.();
       } else if (res.code === 'INVALID_INPUT') {
         showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error', 'protected');
@@ -535,6 +552,7 @@ export function Settings({ store }: SettingsProps) {
           available: true,
         });
         showNotice('已重置受保护收件人名单', 'ok', 'protected');
+        store.notifySafeListsChanged?.();
         void store.refreshBootstrap?.();
       } else {
         showNotice('重置受保护收件人名单失败，请稍后重试', 'error', 'protected');
@@ -576,6 +594,9 @@ export function Settings({ store }: SettingsProps) {
     setWorkspaceBusy(true);
     setWorkspaceNotice(null);
     try {
+      if (connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')) {
+        await store.ensureMailWorkspace?.();
+      }
       const ok = await store.openMailWorkspaceDirectory?.();
       if (!mountedRef.current) return;
       setWorkspaceNotice({
@@ -604,9 +625,21 @@ export function Settings({ store }: SettingsProps) {
     }
   }
 
-  function handleChangeWorkspaceDir() {
+  async function handleChangeWorkspaceDir() {
+    if (workspaceBusy) return;
     setWorkspaceNotice(null);
-    const opened = store.editMailWorkspaceProject?.(snap.mailWorkspace?.workspaceId);
+    let targetId = snap.mailWorkspace?.workspaceId;
+    if (connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')) {
+      setWorkspaceBusy(true);
+      try {
+        const ws = await store.ensureMailWorkspace?.();
+        if (!mountedRef.current) return;
+        targetId = ws?.workspaceId ?? targetId;
+      } finally {
+        if (mountedRef.current) setWorkspaceBusy(false);
+      }
+    }
+    const opened = store.editMailWorkspaceProject?.(targetId);
     if (!opened) {
       setWorkspaceNotice({ text: '请在左侧栏找到对应工作区并选择「编辑工作区」更改目录', tone: 'ok' });
     }
@@ -1174,7 +1207,7 @@ export function Settings({ store }: SettingsProps) {
         </>
       ) : null}
 
-      {connected && !snap.iamDenied ? (
+      {(connected || access.isLocalReadOnly) && !snap.iamDenied ? (
           <section className="fmail-settings-card" aria-label="本地附件空间">
             {(() => {
               const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
@@ -1249,7 +1282,7 @@ export function Settings({ store }: SettingsProps) {
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
-                        disabled={busy || cacheStatsError || !cacheStats || cleanableCount === 0}
+                        disabled={!connected || busy || cacheStatsError || !cacheStats || cleanableCount === 0}
                         onClick={() => inlineConfirm.arm('clear_cache')}
                       >
                         清理本地附件
@@ -1281,123 +1314,125 @@ export function Settings({ store }: SettingsProps) {
       ) : null}
 
       {connected ? (
-        <>
-          <section className="fmail-settings-card" aria-label="规则与模板管理">
-            <div className="fmail-settings-card-head">
+        <section className="fmail-settings-card" aria-label="规则与模板管理">
+          <div className="fmail-settings-card-head">
+            <div className="fmail-settings-label-col">
+              <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>规则与模板管理</span></h3>
+              <span className="fmail-settings-hint">优先级分诊规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
+            </div>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              data-testid="fmail-settings-open-knowledge"
+              onClick={() => {
+                store.requestNavigation?.({ view: 'knowledge' });
+                store.openMailPanel?.();
+              }}
+            >
+              前往知识与规则
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {(connected || access.isLocalReadOnly) && !snap.iamDenied ? (
+        <section
+          className="fmail-settings-card"
+          aria-label="小原邮件默认工作区"
+          data-testid="fmail-settings-mail-workspace"
+        >
+          <div className="fmail-settings-card-head">
+            <div className="fmail-settings-label-col">
+              <h3 className="fmail-settings-card-title"><IconFolder size={15} /><span>小原邮件默认工作区</span></h3>
+              <span className="fmail-settings-hint">集中保存与邮件相关的对话、纪要与导出文档，与邮件原始数据和附件缓存隔离。</span>
+            </div>
+          </div>
+          <div className="fmail-ws-settings-rows">
+            <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
-                <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>规则与模板管理</span></h3>
-                <span className="fmail-settings-hint">优先级分诊规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
+                <span className="fmail-settings-label">工作区名称</span>
+                <span className="fmail-settings-hint">可在左侧栏自由改名，系统不会强行覆盖你的名称</span>
+              </div>
+              <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件WS'}</div>
+            </div>
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <span className="fmail-settings-label">默认工作目录</span>
+                <span className="fmail-settings-hint">仅用于存放小原协助生成的纪要、摘要与导出文档，与邮件原始数据和附件缓存隔离</span>
+              </div>
+              <div className="fmail-ws-settings-dir-col">
+                <code className="fmail-ws-settings-path">
+                  {mailWorkspace?.displayDirectory || '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws'}
+                </code>
+                <div className="fmail-settings-actions">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={workspaceBusy || (mailWorkspace?.status !== 'ready' && !(connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')))}
+                    data-testid="fmail-ws-open-dir-btn"
+                    onClick={() => void handleOpenWorkspaceDir()}
+                  >
+                    打开目录
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={workspaceBusy || (mailWorkspace?.status !== 'ready' && !(connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')))}
+                    data-testid="fmail-ws-change-dir-btn"
+                    onClick={() => void handleChangeWorkspaceDir()}
+                  >
+                    更改目录
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <span className="fmail-settings-label">交互方式</span>
+                <span className="fmail-settings-hint">同封邮件默认续聊上次对话；点击「小原」时在当前页面展开对话栏</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.embeddedChatEnabled !== false}
+                className="fmail-rules-switch"
+                data-checked={settings.embeddedChatEnabled !== false ? 'true' : 'false'}
+                disabled={busy || !connected}
+                data-testid="fmail-ws-embedded-toggle"
+                onClick={() => void toggleEmbeddedChat(!(settings.embeddedChatEnabled !== false))}
+              >
+                {settings.embeddedChatEnabled !== false ? '已启用' : '已停用'}
+              </button>
+            </div>
+          </div>
+          {mailWorkspace?.status === 'deleted_by_user' ? (
+            <div className="fmail-ws-recovery-card" role="status" data-testid="fmail-ws-recovery-card">
+              <div className="fmail-ws-recovery-text">
+                <IconAlertTriangle size={14} />
+                <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件WS'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
               </div>
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact"
-                data-testid="fmail-settings-open-knowledge"
-                onClick={() => {
-                  store.requestNavigation?.({ view: 'knowledge' });
-                  store.openMailPanel?.();
-                }}
+                data-variant="primary"
+                disabled={workspaceBusy || !connected}
+                data-testid="fmail-ws-recreate-btn"
+                onClick={() => void handleRecreateWorkspace()}
               >
-                前往知识与规则
+                {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
               </button>
             </div>
-          </section>
-
-          {(connected || access.isLocalReadOnly) ? (
-            <section
-              className="fmail-settings-card"
-              aria-label="小原邮件默认工作区"
-              data-testid="fmail-settings-mail-workspace"
-            >
-              <div className="fmail-settings-card-head">
-                <div className="fmail-settings-label-col">
-                  <h3 className="fmail-settings-card-title"><IconFolder size={15} /><span>小原邮件默认工作区</span></h3>
-                  <span className="fmail-settings-hint">集中保存与邮件相关的对话、纪要与导出文档，与邮件原始数据和附件缓存隔离。</span>
-                </div>
-              </div>
-              <div className="fmail-ws-settings-rows">
-                <div className="fmail-settings-control-row">
-                  <div className="fmail-settings-label-col">
-                    <span className="fmail-settings-label">工作区名称</span>
-                    <span className="fmail-settings-hint">可在左侧栏自由改名，系统不会强行覆盖你的名称</span>
-                  </div>
-                  <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件WS'}</div>
-                </div>
-                <div className="fmail-settings-control-row">
-                  <div className="fmail-settings-label-col">
-                    <span className="fmail-settings-label">默认工作目录</span>
-                    <span className="fmail-settings-hint">仅用于存放小原协助生成的纪要、摘要与导出文档，与邮件原始数据和附件缓存隔离</span>
-                  </div>
-                  <div className="fmail-ws-settings-dir-col">
-                    <code className="fmail-ws-settings-path">
-                      {mailWorkspace?.displayDirectory || '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws'}
-                    </code>
-                    <div className="fmail-settings-actions">
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        disabled={workspaceBusy || mailWorkspace?.status !== 'ready'}
-                        data-testid="fmail-ws-open-dir-btn"
-                        onClick={() => void handleOpenWorkspaceDir()}
-                      >
-                        打开目录
-                      </button>
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        disabled={workspaceBusy || mailWorkspace?.status !== 'ready'}
-                        data-testid="fmail-ws-change-dir-btn"
-                        onClick={handleChangeWorkspaceDir}
-                      >
-                        更改目录
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="fmail-settings-control-row">
-                  <div className="fmail-settings-label-col">
-                    <span className="fmail-settings-label">交互方式</span>
-                    <span className="fmail-settings-hint">关闭后可在侧栏随时手动打开对话，或点击右上角全屏打开</span>
-                  </div>
-                  <label className="fmail-ws-settings-toggle">
-                    <input
-                      type="checkbox"
-                      checked={settings.embeddedChatEnabled !== false}
-                      disabled={busy || !connected}
-                      data-testid="fmail-ws-embedded-toggle"
-                      onChange={(e) => void toggleEmbeddedChat(e.target.checked)}
-                    />
-                    <span>点击「小原」时在当前页面展开对话栏</span>
-                  </label>
-                </div>
-              </div>
-              {mailWorkspace?.status === 'deleted_by_user' ? (
-                <div className="fmail-ws-recovery-card" role="status" data-testid="fmail-ws-recovery-card">
-                  <div className="fmail-ws-recovery-text">
-                    <IconAlertTriangle size={14} />
-                    <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件WS'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact"
-                    data-variant="primary"
-                    disabled={workspaceBusy}
-                    data-testid="fmail-ws-recreate-btn"
-                    onClick={() => void handleRecreateWorkspace()}
-                  >
-                    {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
-                  </button>
-                </div>
-              ) : null}
-              {workspaceNotice ? (
-                <div role="status" className={workspaceNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
-                  {workspaceNotice.text}
-                </div>
-              ) : null}
-            </section>
           ) : null}
+          {workspaceNotice ? (
+            <div role="status" className={workspaceNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+              {workspaceNotice.text}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
-          <BriefingScheduleCard store={store} />
-        </>
+      {connected ? (
+        <BriefingScheduleCard store={store} />
       ) : null}
 
       <section
