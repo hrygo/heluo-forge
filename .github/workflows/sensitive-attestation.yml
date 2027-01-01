@@ -51,6 +51,7 @@ jobs:
       - name: Verify local attestations
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -68,17 +69,17 @@ jobs:
           # unsigned commit all recover through the same forced replay. A plain
           # rebase is a no-op when the branch already sits on the base, so it would
           # leave a missing or stale signature unrepaired.
-          recovery="$(cat <<'EOF'
+          recovery="$(cat <<EOF
           sensitive-attestation failed. If a commit was rejected, repair the branch locally:
 
             git fetch origin
-            git rebase --force-rebase origin/main
-            git log --merges --oneline origin/main..HEAD    # must print nothing
-            node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD
+            git rebase --force-rebase origin/${BASE_REF}
+            git log --merges --oneline origin/${BASE_REF}..HEAD    # must print nothing
+            node scripts/sensitive-scan/verify.mjs --base origin/${BASE_REF} --head HEAD
             git push --force-with-lease
 
           --force-rebase replays the commits even when the branch already sits on
-          origin/main; a plain git rebase origin/main is a no-op there and does not
+          origin/${BASE_REF}; a plain git rebase origin/${BASE_REF} is a no-op there and does not
           fire post-rewrite, so an unsigned or stale commit stays unrepaired. A
           single rejected commit can be fixed with git commit --amend --no-edit.
           Do not use the GitHub web "Update branch" or "Update with rebase": both

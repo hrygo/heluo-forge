@@ -2,7 +2,7 @@ name: repository checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, alpha]
     tags: ['v*']
   pull_request:
     # Omit edited so title/body updates neither cancel in-flight code checks nor wash over failed required checks with skipped runs.

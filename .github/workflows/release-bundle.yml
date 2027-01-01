@@ -101,16 +101,7 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - name: Refuse anything but an approved tag commit
-        run: |
-          if [[ "$GITHUB_REF_TYPE" != 'tag' ]]; then
-            echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
-            exit 1
-          fi
-          main_ref="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null || git rev-parse --verify 'origin/main^{commit}')"
-          if ! git merge-base --is-ancestor HEAD "$main_ref"; then
-            echo 'The tag commit is not reachable from the protected main branch.' >&2
-            exit 1
-          fi
+        run: node scripts/check-release-tag-ancestry.mjs
       - name: Extract the exact CHANGELOG version body
         id: note
         run: |

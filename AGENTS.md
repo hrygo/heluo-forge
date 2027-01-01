@@ -61,6 +61,7 @@
 | PR 代码与文档审查、P0–P3 判定与发 RC | [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md) |
 | 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
 | 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
+| 同步受保护 `alpha` 分支、发布 alpha 测试版与特性回流 `main` | [alpha-release-branch](.agents/skills/alpha-release-branch/SKILL.md) |
 | 试点上线、扩量及在服实例恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
 | 升级或评审 DSH 锁定版本（`.dsh-version`） | [dsh-baseline-upgrade](.agents/skills/dsh-baseline-upgrade/SKILL.md) |
 | 制作小原 Work 系列 16:9 宣传片与母带验收 | [produce-promo-video](.agents/skills/produce-promo-video/SKILL.md) |
