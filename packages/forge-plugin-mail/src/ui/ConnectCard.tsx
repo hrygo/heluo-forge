@@ -120,7 +120,7 @@ export function ConnectCard({
           </div>
           <div className="fmail-skeleton-block" />
           <div className="fmail-skeleton-btn" />
-          <span role="status" aria-live="polite" className="fmail-auth-checking-label">
+          <span role="status" aria-live="polite" className="fmail-sr-only">
             正在检查邮箱连接…
           </span>
         </div>

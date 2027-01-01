@@ -201,6 +201,14 @@ function normalizeSignalsForDisplay(raw: unknown): Array<Record<string, unknown>
   ].filter((item) => item.count > 0);
 }
 
+function formatCardByteSize(bytes: unknown): string {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; meta: Record<string, unknown>; sessionId?: string | null }) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
@@ -209,6 +217,9 @@ function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; 
   const signals = normalizeSignalsForDisplay(meta.signals);
   const counts = meta.counts && typeof meta.counts === 'object' ? meta.counts as Record<string, unknown> : null;
   const promotedRiskCount = Number(meta.promotedRiskCount ?? 0);
+  const promotedRisks = Array.isArray(meta.promotedRisks)
+    ? meta.promotedRisks.filter((v): v is string => typeof v === 'string' && v.trim() !== '').slice(0, 2)
+    : [];
   const reportDate = typeof meta.reportDate === 'string' && meta.reportDate ? meta.reportDate : '';
   const batchSeq = Number(meta.batchSeq ?? 0);
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
@@ -260,7 +271,7 @@ function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; 
               : '本地即时汇总'}
           </span>
           {promotedRiskCount > 0 ? (
-            <span className="fmail-auth-pill" data-tone="warn">风险晋升 {promotedRiskCount}</span>
+            <span className="fmail-auth-pill" data-tone="warn">风险提权 {promotedRiskCount}</span>
           ) : null}
           <button
             type="button"
@@ -275,6 +286,11 @@ function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; 
         </div>
       </div>
       <p className="fmail-chat-card-meta">{String(meta.headline ?? '')}</p>
+      {promotedRisks.length > 0 ? (
+        <p className="fmail-chat-card-meta" data-testid="fmail-briefing-promoted-risks">
+          风险提权：{promotedRisks.join('、')}
+        </p>
+      ) : null}
       {counts || signals.length > 0 ? (
         <div className="fmail-chat-card-stats">
           {counts ? (
@@ -481,12 +497,15 @@ function MailContextCard({ store, meta, sessionId }: { store: MailSharedStore; m
       ) : null}
       {attachments.length > 0 ? (
         <div className="fmail-chat-card-actions" aria-label="邮件附件列表">
-          {attachments.slice(0, 4).map((att, idx) => (
-            <span key={`att:${idx}`} className="fmail-auth-pill fmail-wb-card-title-row">
-              <IconPaperclip size={11} />
-              <span>{String(att.name ?? '附件')}</span>
-            </span>
-          ))}
+          {attachments.slice(0, 4).map((att, idx) => {
+            const sizeLabel = formatCardByteSize(att.sizeBytes);
+            return (
+              <span key={`att:${idx}`} className="fmail-auth-pill fmail-wb-card-title-row">
+                <IconPaperclip size={11} />
+                <span>{String(att.name ?? '附件')}{sizeLabel ? ` (${sizeLabel})` : ''}</span>
+              </span>
+            );
+          })}
         </div>
       ) : null}
       {(meta.senderDomain && typeof meta.senderDomain === 'object') || visibleEntities.length > 0 ? (
@@ -536,6 +555,58 @@ export interface MailToolViewCardProps {
   sessionId?: string | null;
 }
 
+function MailDlpConfirmBody({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+  const [dismissed, setDismissed] = React.useState(false);
+  const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
+  const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
+  const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
+  if (dismissed) {
+    return <p className="fmail-chat-card-meta">已取消本次敏感内容交接</p>;
+  }
+  return (
+    <>
+      <div className="fmail-chat-card-head">
+        <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+          <IconShieldCheck size={14} />
+          <span>敏感内容交接确认</span>
+        </h4>
+        <span className="fmail-auth-pill" data-tone="warn">需人工二次确认</span>
+      </div>
+      {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
+      <p className="fmail-chat-card-note">
+        {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认；确认后仅将脱敏摘要填入草稿箱，绝不会自动发送邮件。')}
+      </p>
+      <div className="fmail-chat-card-actions">
+        <button
+          type="button"
+          className="fmail-chat-btn"
+          onClick={() => {
+            setDismissed(true);
+            store.announce('已取消本次敏感内容交接');
+          }}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          className="fmail-chat-btn"
+          data-variant="primary"
+          onClick={() => {
+            if (messageId) {
+              store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
+            } else {
+              store.requestNavigation?.({ view: 'mail' });
+            }
+            store.openMailPanel?.();
+          }}
+        >
+          打开工作台确认
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function MailToolViewCard({ store, block, phase = 'result', showLoginButton = true, sessionId }: MailToolViewCardProps) {
   if (phase !== 'result') {
     return (
@@ -559,46 +630,9 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   };
 
   if (meta.kind === 'mail-dlp-confirm') {
-    const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
-    const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
-    const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
     return (
       <div className="fmail-chat-card" data-tone="warn" data-testid="fmail-dlp-confirm-card">
-        <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
-            <IconShieldCheck size={14} />
-            <span>敏感内容交接确认</span>
-          </h4>
-          <span className="fmail-auth-pill" data-tone="warn">需人工二次确认</span>
-        </div>
-        {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
-        <p className="fmail-chat-card-note">
-          {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认；确认后仅将脱敏摘要填入草稿箱，绝不会自动发送邮件。')}
-        </p>
-        <div className="fmail-chat-card-actions">
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            onClick={() => store.announce('已取消本次敏感内容交接')}
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            data-variant="primary"
-            onClick={() => {
-              if (messageId) {
-                store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
-              } else {
-                store.requestNavigation?.({ view: 'mail' });
-              }
-              store.openMailPanel?.();
-            }}
-          >
-            打开工作台确认
-          </button>
-        </div>
+        <MailDlpConfirmBody store={store} meta={meta} />
       </div>
     );
   }
@@ -977,8 +1011,12 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
         </div>
         {items.length > 0 ? (
           <ul className="fmail-chat-list" role="list">
-            {items.map((item, idx) => (
-              <li key={String(item.id ?? idx)} className="fmail-chat-row-item">
+            {items.map((item, idx) => {
+              const due = typeof item.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(item.dueDate) ? item.dueDate : '';
+              const cstToday = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+              const isOverdue = Boolean(due && due < cstToday && item.status !== 'done');
+              return (
+              <li key={String(item.id ?? idx)} className="fmail-chat-row-item" data-overdue={isOverdue ? 'true' : undefined}>
                 <button
                   type="button"
                   className="fmail-chat-row-btn"
@@ -991,6 +1029,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   }}
                 >
                   <span className="fmail-chat-row-title">
+                    {isOverdue ? <span className="fmail-auth-pill" data-tone="danger">逾期</span> : null}{' '}
                     {String(item.title ?? '')}
                     {item.lifecycleBucket ? ` · ${BUCKET_LABEL[String(item.lifecycleBucket)] ?? String(item.lifecycleBucket)}` : ''}
                     {item.waitingOn ? `（等待 ${String(item.waitingOn)}）` : ''}
@@ -1007,7 +1046,8 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   </button>
                 ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
         ) : (
           <p className="fmail-chat-card-meta">暂无待办项</p>

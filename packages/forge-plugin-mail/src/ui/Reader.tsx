@@ -109,6 +109,7 @@ export interface ReaderProps {
   threadItems?: MailThreadItem[];
   onSelectThreadMessage?: (messageId: string) => void;
   handoffBusy?: boolean;
+  hasLinkedSession?: boolean;
   onHandoffToChat?: (message: MailDetail) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
@@ -496,6 +497,7 @@ export function Reader({
   threadItems = [],
   onSelectThreadMessage,
   handoffBusy = false,
+  hasLinkedSession = false,
   onHandoffToChat,
   hasPrev = false,
   hasNext = false,
@@ -969,8 +971,8 @@ export function Reader({
                 type="button"
                 className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 data-variant="accent"
-                aria-label="问小原 · 总结或拟稿"
-                title="问小原 · 总结或拟稿"
+                aria-label={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}
+                title={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}
                 disabled={handoffBusy}
                 onClick={() => onHandoffToChat(message)}
               >
@@ -2112,7 +2114,13 @@ export function Reader({
             type="submit"
             className="fmail-btn fmail-btn-compact"
             data-variant="accent"
-            disabled={!quickReplyText.trim() || quickReplyBusy}
+            disabled={quickReplyBusy}
+            onClick={(e) => {
+              if (!quickReplyText.trim()) {
+                e.preventDefault();
+                onReply('reply', message);
+              }
+            }}
           >
             {quickReplyBusy ? '打开草稿中…' : '打开回复草稿'}
           </button>

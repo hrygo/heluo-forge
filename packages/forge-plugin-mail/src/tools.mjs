@@ -248,6 +248,7 @@ export function buildMailTools({
   const rawDefs = [
     {
       name: 'forge_mail_status',
+      timeoutMs: 15_000,
       description: 'Read XiaoYuan Mail connection state, unread/draft/pending-send/commitment counts, and peer status. Call directly; renders login card if signed out.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
@@ -294,6 +295,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_today',
+      timeoutMs: 15_000,
       description: 'Read Today Focus 3-view counts (today/waiting/following), top P0/P1 messages with replied flags, and top outbound commitments. Read-only.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
@@ -350,7 +352,11 @@ export function buildMailTools({
           ok: true,
           ...snap,
           viewCounts: {
-            today: snap.views.today.todos.length + snap.focusMessages.length,
+            today:
+              snap.views.today.todos.length
+              + snap.focusMessages.length
+              + snap.views.today.urgentCommitments.length
+              + snap.pendingConfirmations.length,
             waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
             following: snap.views.following.todos.length,
           },
@@ -360,6 +366,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_search',
+      timeoutMs: 15_000,
       description: 'Search clean mail, todos, and confirmed knowledge (spam excluded). Read-only.',
       parameters: {
         type: 'object',
@@ -439,6 +446,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_read_context',
+      timeoutMs: 30_000,
       description: 'Read DLP-checked clean message/thread text, attachments metadata, recallStatus, entities, senderDomain, and insight.',
       parameters: {
         type: 'object',
@@ -664,6 +672,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_briefing',
+      timeoutMs: 15_000,
       description: 'Read deterministic daily mail briefing (latest persisted batch if available or live preview, zero LLM calls) plus outstanding commitments.',
       parameters: {
         type: 'object',
@@ -691,6 +700,7 @@ export function buildMailTools({
           counts: value.counts,
           signals: normalizeBriefingSignals(value.signals),
           promotedRiskCount: (value.promotedP2Risks ?? []).length,
+          promotedRisks: (value.promotedP2Risks ?? []).slice(0, 2).map((r) => String(r?.title ?? r?.subject ?? '')).filter(Boolean),
           topActions: (value.actions ?? []).slice(0, PREVIEW_LIMIT).map((a) => ({
             messageId: a.messageId,
             folderId: a.folderId,
@@ -733,6 +743,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_todos',
+      timeoutMs: 15_000,
       description: 'List mail-linked todos including waiting-bucket fields (read-only; mutate in workbench).',
       parameters: {
         type: 'object',
@@ -777,6 +788,7 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_knowledge',
+      timeoutMs: 15_000,
       description: 'List confirmed knowledge cards, priority rules, and optional office templates (read-only).',
       parameters: {
         type: 'object',

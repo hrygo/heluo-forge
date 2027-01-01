@@ -137,7 +137,9 @@ export function createMailCommandContribution({
           });
           if (!signal?.aborted && res.ok && Array.isArray(res.data?.items)) {
             messageMap.clear();
-            for (const item of res.data.items.slice(0, 3)) {
+            const prioRank = (p: QuickSummaryItem['priority']) => (p === 'P0' ? 0 : p === 'P1' ? 1 : 2);
+            const sortedItems = [...res.data.items].sort((a, b) => prioRank(a?.priority) - prioRank(b?.priority));
+            for (const item of sortedItems.slice(0, 3)) {
               if (!item || typeof item.id !== 'string') continue;
               const optionId = `msg:${item.id}`;
               messageMap.set(optionId, { id: item.id, ...(item.folderId ? { folderId: item.folderId } : {}) });

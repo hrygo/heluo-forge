@@ -452,7 +452,7 @@ test('F24 MailActionCardBody renders all phases, dispatches create/dismiss, navi
   act(() => {
     renderer.root.findByProps({ 'data-testid': 'fmail-action-card-view-todos' }).props.onClick();
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(navCalls)), [{ view: 'todos' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(navCalls)), [{ view: 'todos', todoId: 'todo_abc' }]);
   assert.equal(panelOpens, 1);
   act(() => renderer.unmount());
 });

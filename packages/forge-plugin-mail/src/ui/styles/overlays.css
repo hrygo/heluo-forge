@@ -505,7 +505,8 @@
   padding-top: 4px;
 }
 
-.fmail-root .fmail-lightbox-tabs .fmail-workspace-tab[data-blocked="true"] {
+.fmail-root .fmail-lightbox-tabs .fmail-workspace-tab[data-blocked="true"],
+.fmail-root .fmail-lightbox-tabs .fmail-workspace-tab[data-danger="true"] {
   color: var(--fmail-danger-text);
 }
 

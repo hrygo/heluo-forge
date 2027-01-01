@@ -29,10 +29,10 @@ const MAX_WIDTH = 560;
 const DEFAULT_WIDTH = 420;
 const WIDTH_STORAGE_KEY = 'fmail_embedded_chat_width';
 
-const STARTER_PROMPTS: Array<{ id: string; label: string; prompt: string }> = [
-  { id: 'summary', label: '总结要点', prompt: '请提炼当前邮件的核心结论与关键时间节点，并列出需要我确认的事项。' },
-  { id: 'reply', label: '起草回复', prompt: '请基于当前邮件帮我拟一封简洁得体的回复草稿（仅草稿，不自动发送）。' },
-  { id: 'todos', label: '提取待办', prompt: '请识别当前邮件中需要跟进的行动项，列出负责人、截止时间与建议优先级。' },
+const STARTER_PROMPTS: Array<{ id: string; label: string; desc: string; prompt: string }> = [
+  { id: 'summary', label: '总结要点', desc: '提炼核心结论与时间节点', prompt: '请提炼当前邮件的核心结论与关键时间节点，并列出需要我确认的事项。' },
+  { id: 'reply', label: '起草回复', desc: '生成简洁回复草稿不自动发送', prompt: '请基于当前邮件帮我拟一封简洁得体的回复草稿（仅草稿，不自动发送）。' },
+  { id: 'todos', label: '提取待办', desc: '列出行动项、责任人与期限', prompt: '请识别当前邮件中需要跟进的行动项，列出负责人、截止时间与建议优先级。' },
 ];
 
 function readSavedWidth(): number {
@@ -70,12 +70,17 @@ export function MailEmbeddedChatPane({
   const [busyAction, setBusyAction] = React.useState(false);
   const filledNonceRef = React.useRef<number>(0);
   const draggingRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
+  const paneRef = React.useRef<HTMLElement | null>(null);
+  const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const heldRefMutable = React.useRef<MailSessionReference | null>(null);
   const bridgeRef = React.useRef(bridge);
   bridgeRef.current = bridge;
   const latestStateRef = React.useRef(snap.embeddedChat);
   latestStateRef.current = snap.embeddedChat;
+  const [isNarrow, setIsNarrow] = React.useState<boolean>(() => (
+    typeof window !== 'undefined' ? window.innerWidth <= 920 : false
+  ));
 
   const releaseHeld = React.useCallback((target: MailSessionReference | null) => {
     if (!target) return;
@@ -200,17 +205,44 @@ export function MailEmbeddedChatPane({
     };
   }, [menuOpen]);
 
+  // Track container width (`.fmail-root`) to align narrow-drawer behavior with CSS `@container`.
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const rootEl = paneRef.current?.closest?.('.fmail-root') as HTMLElement | null;
+    const measure = () => {
+      const w = rootEl ? rootEl.getBoundingClientRect().width : window.innerWidth;
+      if (w > 0) setIsNarrow(w <= 920);
+      else setIsNarrow(window.innerWidth <= 920);
+    };
+    measure();
+    if (rootEl && typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(rootEl);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [open]);
+
+  // Move focus into the narrow drawer when opened.
+  React.useEffect(() => {
+    if (open && isNarrow) {
+      closeBtnRef.current?.focus?.();
+    }
+  }, [isNarrow, open]);
+
   // Close narrow-screen drawer on Escape.
   React.useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !isNarrow) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !menuOpen && typeof window !== 'undefined' && window.innerWidth <= 920) {
+      if (event.key === 'Escape' && !menuOpen) {
+        event.preventDefault();
         store.closeEmbeddedChat?.();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen, open, store]);
+  }, [isNarrow, menuOpen, open, store]);
 
   // Drag resize handlers.
   React.useEffect(() => {
@@ -380,9 +412,11 @@ export function MailEmbeddedChatPane({
     if (!bridge) return;
     const nextSid = await bridge.connectWorkspace(nextWorkspaceId);
     if (!nextSid || nextSid === sessionId) return;
+    const nextMeta = bridge.getWorkspaceMeta(nextWorkspaceId);
     adopt(nextSid);
     store.setEmbeddedChatState?.({
       workspaceId: nextWorkspaceId,
+      workspaceTitle: nextMeta?.title || workspaceTitle,
       sessionId: nextSid,
       resumed: false,
       status: 'ready',
@@ -408,8 +442,12 @@ export function MailEmbeddedChatPane({
         onClick={() => store.closeEmbeddedChat?.()}
       />
       <aside
+        ref={paneRef}
         className="fmail-embedded-chat-pane"
+        role={isNarrow ? 'dialog' : undefined}
+        aria-modal={isNarrow ? 'true' : undefined}
         aria-label="小原伴读对话栏"
+        data-narrow={isNarrow ? 'true' : undefined}
         data-testid="fmail-embedded-chat-pane"
         style={{ '--fmail-embedded-chat-width': `${width}px` } as React.CSSProperties}
       >
@@ -507,24 +545,27 @@ export function MailEmbeddedChatPane({
             {sessionId && bridge ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-icon fmail-btn-compact"
+                className={isNarrow ? 'fmail-btn fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-compact'}
                 aria-label="全屏打开"
                 title="在完整对话页中打开"
                 data-testid="fmail-embedded-open-main"
                 onClick={handleOpenInMain}
               >
                 <IconExternalLink size={13} />
+                {isNarrow ? <span>全屏</span> : null}
               </button>
             ) : null}
             <button
+              ref={closeBtnRef}
               type="button"
-              className="fmail-btn fmail-btn-icon fmail-btn-compact"
+              className={isNarrow ? 'fmail-btn fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-compact'}
               aria-label="收起小原对话栏"
               title="收起"
               data-testid="fmail-embedded-close"
               onClick={() => store.closeEmbeddedChat?.()}
             >
               <IconX size={13} />
+              {isNarrow ? <span>收起</span> : null}
             </button>
           </div>
         </header>
@@ -606,15 +647,16 @@ export function MailEmbeddedChatPane({
           ) : canRenderNative && heldRef ? (
             <>
               {(currentSessionSummary?.blank || !currentSessionSummary) ? (
-                <div className="fmail-embedded-chat-starters" aria-label="快捷起始提示">
+                <div className="fmail-embedded-chat-starter-grid" aria-label="快捷起始卡片">
                   {STARTER_PROMPTS.map((item) => (
                     <button
                       key={item.id}
                       type="button"
-                      className="fmail-embedded-chat-starter-pill"
+                      className="fmail-embedded-chat-starter-card"
                       onClick={() => handleStarterPrompt(item.prompt)}
                     >
-                      {item.label}
+                      <span className="fmail-embedded-chat-starter-title">{item.label}</span>
+                      <span className="fmail-embedded-chat-starter-desc">{item.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -627,6 +669,20 @@ export function MailEmbeddedChatPane({
                   })}
                 </SessionProvider>
               </div>
+              {embedded?.linkedMessageId && currentSessionSummary && !currentSessionSummary.blank ? (
+                <div className="fmail-embedded-chat-starters fmail-embedded-chat-anchored-chips" aria-label="快捷提问">
+                  {STARTER_PROMPTS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="fmail-embedded-chat-starter-pill"
+                      onClick={() => handleStarterPrompt(item.prompt)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <div className="fmail-embedded-chat-foot-hint">
                 仅生成草稿建议，发信须由你确认
               </div>

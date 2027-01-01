@@ -229,6 +229,10 @@
   gap: 6px;
 }
 
+.fmail-chat-row-item[data-overdue="true"] .fmail-chat-row-btn {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+}
+
 .fmail-chat-row-item .fmail-chat-row-btn {
   flex: 1;
   min-width: 0;
@@ -591,12 +595,21 @@
   color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 66%, var(--dsw-alias-label-primary));
 }
 
+.fmail-action-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 2px;
+}
+
 .fmail-action-card-guard {
   margin: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--dsw-alias-label-tertiary);
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-label-secondary));
   font: var(--dsw-font-xxxs-11);
 }
 

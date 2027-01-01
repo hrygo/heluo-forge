@@ -2838,7 +2838,7 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
   assert.equal(r.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props['data-text'], '正文无签名');
   assert.equal(r.root.findByProps({ placeholder: '填写邮件主题' }).props.value, '无签名');
   await act(async () => {
-    await buttonByText(r, '保存草稿').props.onClick();
+    await r.root.findAllByType('button').find((b) => buttonText(b).includes('存草稿')).props.onClick();
     await settle();
   });
   assert.equal(mem.has(unsavedKey), false, 'saving must clear unsaved local backup key');
@@ -7302,7 +7302,8 @@ test('Commit D regressions: localReadOnly Settings controls, Reader back button 
     await settle();
   });
   assert.ok(buttonByText(r, '断开并清空'));
-  assert.equal(r.root.findAllByProps({ 'aria-label': '本地附件空间' }).length, 0);
+  assert.equal(r.root.findAllByProps({ 'aria-label': '本地附件空间' }).length, 1);
+  assert.equal(buttonByText(r, '清理本地附件').props.disabled, true);
   await act(async () => r.unmount());
 
   // 4. App disables non-mail workspace tabs when disconnected
@@ -7527,10 +7528,10 @@ test('Reader & MailRightPane attachments default collapsed, show summary badges,
     });
     const rpToggle = r.root.findByProps({ 'data-testid': 'fmail-right-pane-attachments-toggle' });
     assert.equal(rpToggle.props['aria-expanded'], false);
-    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-right-pane-attach-chip').length, 0);
+    assert.equal(r.root.findAll((n) => n.type === 'button' && n.props?.className === 'fmail-right-pane-attach-chip').length, 0);
     await act(async () => { rpToggle.props.onClick(); await settle(); });
     assert.equal(r.root.findByProps({ 'data-testid': 'fmail-right-pane-attachments-toggle' }).props['aria-expanded'], true);
-    assert.equal(r.root.findAll((n) => n.type === 'span' && n.props?.className === 'fmail-right-pane-attach-chip').length, 1);
+    assert.equal(r.root.findAll((n) => n.type === 'button' && n.props?.className === 'fmail-right-pane-attach-chip').length, 1);
   } finally {
     if (r) await act(async () => r.unmount());
   }

@@ -122,6 +122,7 @@ export function createMailActionCardKind({
   db,
   resolveIdentity,
   ensureBinding,
+  isConnected = () => true,
   getActionCards,
   clock = () => Date.now(),
 }) {
@@ -173,7 +174,7 @@ export function createMailActionCardKind({
         return { status: 'refused', reason: 'unavailable' };
       }
       const live = resolveIdentity?.();
-      if (!live) {
+      if (!live || !isConnected(live.accountId)) {
         return { status: 'refused', reason: 'access-denied' };
       }
       const actionCards = getActionCards?.();

@@ -134,8 +134,11 @@ test('F22 MailSendLifecycleCard: 4 states, inline PATCH, undo cancel, sent_unkno
       if (path === '/send-jobs/sj_1/cancel') {
         return { ok: true, status: 200, data: { id: 'sj_1', state: 'cancelled' } };
       }
-      if (path === '/recall-requests') {
-        return { ok: true, status: 200, data: { id: 'rc_1', messageId: 'sj_1', state: 'recall_unverified', recipientsResult: [], errorCode: null, updatedAt: '' } };
+      if (path === '/messages/msg_sent_1/recall-requests' && init?.method === 'POST') {
+        return { ok: true, status: 201, data: { id: 'rc_1', messageId: 'msg_sent_1', state: 'pending_approval', recipientsResult: [], errorCode: null, updatedAt: '' } };
+      }
+      if (path === '/recall-requests/rc_1/confirm' && init?.method === 'POST') {
+        return { ok: true, status: 200, data: { id: 'rc_1', messageId: 'msg_sent_1', state: 'recall_unverified', recipientsResult: [], errorCode: null, updatedAt: '' } };
       }
       if (path === '/confirmations/cnf_1/confirm') {
         return { ok: true, status: 202, data: { sendJobId: 'sj_2', state: 'sent_unknown' } };
@@ -166,16 +169,31 @@ test('F22 MailSendLifecycleCard: 4 states, inline PATCH, undo cancel, sent_unkno
   assert.ok(apiCalls.some((c) => c.path === '/send-jobs/sj_1/cancel'));
   assert.ok(textOf(r.toJSON()).includes('待发送草稿（未发送）'));
 
-  // 2. Sent -> 2-step recall -> honest 撤回未确认
+  // 2a. Sent with sentMessageId -> authoritative 2-step recall -> honest 撤回未确认
   await act(async () => {
-    store.setChatSendCard({ phase: 'sent', sendJobId: 'sj_1', to: [['bob', 'corp.example'].join('@')], subject: '评审意见', text: '正文', updatedAt: Date.now() }, 's1');
+    store.setChatSendCard({ phase: 'sent', sendJobId: 'sj_1', sentMessageId: 'msg_sent_1', to: [['bob', 'corp.example'].join('@')], subject: '评审意见', text: '正文', updatedAt: Date.now() }, 's1');
   });
   const recallBtn = r.root.findAllByType('button').find((b) => textOf(b).includes('撤回邮件'));
   await act(async () => { recallBtn.props.onClick(); });
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-send-recall-confirm' }));
   const confirmRecall = r.root.findAllByType('button').find((b) => textOf(b) === '确认撤回');
   await act(async () => { confirmRecall.props.onClick(); });
+  assert.ok(apiCalls.some((c) => c.path === '/messages/msg_sent_1/recall-requests' && c.method === 'POST'));
+  assert.ok(apiCalls.some((c) => c.path === '/recall-requests/rc_1/confirm' && c.method === 'POST'));
+  assert.equal(apiCalls.some((c) => c.path === '/recall-requests'), false);
   assert.ok(textOf(r.toJSON()).includes('撤回未确认'));
+
+  // 2b. Sent without sentMessageId -> honest Sent-folder guidance button, never calls bogus POST /recall-requests
+  apiCalls.length = 0;
+  await act(async () => {
+    store.setChatSendCard({ phase: 'sent', sendJobId: 'sj_no_mid', sentMessageId: null, to: [['bob', 'corp.example'].join('@')], subject: '评审意见', text: '正文', updatedAt: Date.now() }, 's1');
+  });
+  assert.equal(r.root.findAllByType('button').some((b) => textOf(b).includes('撤回邮件')), false);
+  const goSentBtn = r.root.findAllByType('button').find((b) => textOf(b).includes('前往发件箱同步后撤回'));
+  assert.ok(goSentBtn);
+  await act(async () => { goSentBtn.props.onClick(); });
+  assert.equal(apiCalls.some((c) => c.path === '/recall-requests'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(store.calls.navs.at(-1))), { view: 'mail', folderId: 'sent' });
 
   // 3. Blocked confirmable challenge -> confirm -> sent_unknown -> reconcile button
   await act(async () => {

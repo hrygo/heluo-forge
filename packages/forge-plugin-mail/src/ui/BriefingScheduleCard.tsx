@@ -368,12 +368,23 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
               </div>
               <div className="fmail-schedule-summary-row">
                 <span className="fmail-settings-hint">投递目标</span>
-                <span>{task.targetSessionId ? '每日晨报固定对话' : '新建晨报对话'}</span>
+                <span>
+                  {task.targetSessionId ? '每日晨报固定对话' : '新建晨报对话'}
+                  {task.workspaceId ? `（工作区 ${task.workspaceId.slice(0, 8)}）` : ''}
+                </span>
+              </div>
+              <div className="fmail-schedule-summary-row">
+                <span className="fmail-settings-hint">目标会话状态</span>
+                <span className="fmail-schedule-status">
+                  <span className="fmail-schedule-dot" data-tone={task.executionActive ? 'warn' : 'ok'} aria-hidden="true" />
+                  <span>{task.executionActive ? '队列执行中' : '空闲'}</span>
+                </span>
               </div>
               <div className="fmail-schedule-summary-row">
                 <span className="fmail-settings-hint">最近投递</span>
                 <span>{formatLastDelivery(task)}</span>
               </div>
+              <span className="fmail-settings-hint">仅展示本地调度投递状态；若宿主未开机或邮箱会话过期，将跳过本次汇总且不自动发信。</span>
             </div>
           ) : null}
 

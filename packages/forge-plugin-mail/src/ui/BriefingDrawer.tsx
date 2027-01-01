@@ -466,31 +466,40 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     const text = summaryLines.join('\n');
     const firstAction = data.actions[0];
     let outcome: 'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
-    if (typeof store.handoffToSession === 'function' && firstAction?.messageId) {
-      const wireTitle = String(firstAction.title || data.headline || '晨报摘要')
-        .replace(/[\r\n]+/gu, ' ')
-        .replace(/\[/gu, '(')
-        .replace(/\]/gu, ')')
-        .trim()
-        .slice(0, 120) || '晨报摘要';
-      const mailRef = `forge-mail:msg:${firstAction.messageId}`;
-      outcome = await store.handoffToSession({
-        prompt: text,
-        shortPrompt: '请结合所附邮件与上述晨报要点帮我梳理优先行动项。',
-        reference: {
-          source: 'forge-mail',
-          ref: mailRef,
-          label: wireTitle,
-          appearance: 'file',
-          clipboardText: `邮件：${wireTitle}`,
-        },
-        messageId: firstAction.messageId,
-        ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
-        subject: firstAction.title || data.headline || '晨报摘要',
-        spamState: 'clean',
-        guidanceText: '已附带邮件引用并填入晨报摘要草稿 · 请确认后发送',
-        mode: 'read',
-      });
+    if (typeof store.handoffToSession === 'function') {
+      if (firstAction?.messageId) {
+        const wireTitle = String(firstAction.title || data.headline || '晨报摘要')
+          .replace(/[\r\n]+/gu, ' ')
+          .replace(/\[/gu, '(')
+          .replace(/\]/gu, ')')
+          .trim()
+          .slice(0, 120) || '晨报摘要';
+        const mailRef = `forge-mail:msg:${firstAction.messageId}`;
+        outcome = await store.handoffToSession({
+          prompt: text,
+          shortPrompt: '请结合所附邮件与上述晨报要点帮我梳理优先行动项。',
+          reference: {
+            source: 'forge-mail',
+            ref: mailRef,
+            label: wireTitle,
+            appearance: 'file',
+            clipboardText: `邮件：${wireTitle}`,
+          },
+          messageId: firstAction.messageId,
+          ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
+          subject: firstAction.title || data.headline || '晨报摘要',
+          spamState: 'clean',
+          guidanceText: '已附带邮件引用并填入晨报摘要草稿 · 请确认后发送',
+          mode: 'read',
+        });
+      } else {
+        outcome = await store.handoffToSession({
+          prompt: text,
+          shortPrompt: '请结合上述晨报摘要帮我梳理今日优先行动。',
+          guidanceText: '已填入晨报摘要草稿 · 请确认后发送',
+          mode: 'read',
+        });
+      }
     } else {
       outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
     }
@@ -505,6 +514,9 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
     setHandoffFeedback({ outcome: outcome === 'session' || outcome === 'embedded' ? 'draft' : outcome, text, notice });
     store.announce(notice);
+    if (outcome === 'embedded' || outcome === 'session') {
+      onClose();
+    }
   };
 
   const commitments = data?.outstandingCommitments ?? [];
@@ -626,7 +638,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   ))}
                 </select>
                 <button type="button" className="fmail-btn" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
-                  <IconSparkles size={13} />
+                  <IconBriefing size={13} />
                   <span>{running ? '生成中…' : '生成新一期晨报'}</span>
                 </button>
                 <button
@@ -703,7 +715,9 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                 已逾期 {overdueLoadCount} + 今日截止 {dueTodayLoadCount} + 持续跟进 {followingLoadCount} = {todayLoadCount} / 5
               </p>
               {todayLoadCount >= 5 ? (
-                <p className="fmail-wb-item-meta">已达到每日建议承载 5 项；您仍可继续排入，或将非紧急项移出今天。</p>
+                <div className="fmail-wb-conflict" role="status">
+                  已达到每日建议承载 5 项；您仍可继续排入，或将非紧急项移出今天。
+                </div>
               ) : null}
             </section>
 
@@ -908,7 +922,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                           type="button"
                           className="fmail-btn fmail-btn-compact"
                           data-variant="accent"
-                          disabled={convertingId === item.id || alreadyTodoMessageIds.has(item.id)}
+                          disabled={convertingId === item.id || alreadyTodoMessageIds.has(item.id) || !todayPlan?.todayDate}
                           onClick={() => void handleAdoptPromotedRisk(item)}
                         >
                           {alreadyTodoMessageIds.has(item.id) ? '已采纳' : '+ 采纳为今天'}

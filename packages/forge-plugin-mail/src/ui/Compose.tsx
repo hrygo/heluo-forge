@@ -1390,9 +1390,6 @@ export function Compose({
                 <span>{fullscreen ? '退出全屏' : '全屏'}</span>
               </button>
             ) : null}
-            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
-              {saving ? '保存中…' : '保存草稿'}
-            </button>
             <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting} onClick={() => void handleCollapse()}>
               <IconX size={13} />
               <span>收起</span>

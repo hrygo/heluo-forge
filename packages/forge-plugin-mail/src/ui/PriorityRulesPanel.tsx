@@ -116,13 +116,23 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
 
   const settingsSigRef = React.useRef('');
   React.useEffect(() => {
-    const initSettings = store.getSnapshot?.().bootstrap?.settings;
-    settingsSigRef.current = JSON.stringify([initSettings?.internalDomains ?? [], initSettings?.trustedImageSenders ?? []]);
+    const initSnap = store.getSnapshot?.();
+    const initSettings = initSnap?.bootstrap?.settings;
+    settingsSigRef.current = JSON.stringify([
+      initSettings?.internalDomains ?? [],
+      initSettings?.trustedImageSenders ?? [],
+      initSnap?.safeListsVersion ?? 0,
+    ]);
     void loadSafeLists();
     if (typeof store.subscribe !== 'function') return undefined;
     return store.subscribe(() => {
-      const settings = store.getSnapshot?.().bootstrap?.settings;
-      const sig = JSON.stringify([settings?.internalDomains ?? [], settings?.trustedImageSenders ?? []]);
+      const nextSnap = store.getSnapshot?.();
+      const settings = nextSnap?.bootstrap?.settings;
+      const sig = JSON.stringify([
+        settings?.internalDomains ?? [],
+        settings?.trustedImageSenders ?? [],
+        nextSnap?.safeListsVersion ?? 0,
+      ]);
       if (settingsSigRef.current !== sig) {
         settingsSigRef.current = sig;
         void loadSafeLists();
@@ -423,7 +433,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                   aria-expanded={samplesExpanded}
                   onClick={() => setSamplesExpanded((prev) => !prev)}
                 >
-                  {samplesExpanded ? '收起变更明细' : `查看 ${preview.samples.length} 封变更明细`}
+                  {samplesExpanded ? '收起变更明细' : `查看前 ${preview.samples.length} / 共 ${preview.changedCount} 封变更明细`}
                 </button>
                 {samplesExpanded ? (
                   <ul className="fmail-rules-sample-list" role="list">

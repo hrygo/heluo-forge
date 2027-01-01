@@ -76,6 +76,8 @@ export function MailAssistantActions({
       store.announce('已生成待发送草稿卡片 · 请补充收件人并人工确认');
       return;
     }
+    const immediateTo = linked?.fromEmail ? [linked.fromEmail] : [];
+    const fallbackSubject = targetSubject ? formatReplyForwardSubject(targetSubject, 'reply') : '回复草稿';
     store.openRightPane?.({
       mode: 'reply',
       messageId: targetMessageId,
@@ -88,8 +90,8 @@ export function MailAssistantActions({
       phase: 'draft',
       sourceMessageId: targetMessageId,
       sourceFolderId: targetFolderId ?? null,
-      to: [],
-      subject: targetSubject ? formatReplyForwardSubject(targetSubject, 'reply') : '回复草稿',
+      to: immediateTo,
+      subject: fallbackSubject,
       text: cleanText,
       updatedAt: Date.now(),
     }, sessionId);

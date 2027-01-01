@@ -6,6 +6,7 @@ import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { decodeHtmlEntities } from './text-utils.ts';
 import {
   resolveMailAccess,
+  selectChatSendCard,
   selectRightPaneTarget,
   type ChatSendCardState,
   type DraftSnapshot,
@@ -96,6 +97,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const [loading, setLoading] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [replyOpen, setReplyOpen] = React.useState(false);
+  const [replyAll, setReplyAll] = React.useState(false);
   const [replyDraft, setReplyDraft] = React.useState<DraftSnapshot | null>(null);
   const [replyText, setReplyText] = React.useState('');
   const [attachmentsExpanded, setAttachmentsExpanded] = React.useState(false);
@@ -185,6 +187,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
     setErrorText('');
     setDetail(null);
     setReplyDraft(null);
+    setReplyAll(false);
     setReplyText('');
     setAttachmentsExpanded(false);
     replyBaseQuoteRef.current = '';
@@ -216,9 +219,16 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const prevSessionIdRef = React.useRef<string | null | undefined>(sessionId);
 
   // Default focus on Cancel button whenever a C3 confirmation challenge opens.
+  // Keep attachments collapsed by default (user-approved rule) and hydrate draft recipient when loaded.
   React.useEffect(() => {
     setAttachmentsExpanded(false);
-  }, [detail?.id]);
+    const senderEmail = detail?.from?.email?.trim();
+    if (!detail?.id || !senderEmail) return;
+    const curCard = selectChatSendCard(store.getSnapshot(), sessionId);
+    if (curCard && curCard.phase === 'draft' && curCard.sourceMessageId === detail.id && (!curCard.to || curCard.to.length === 0)) {
+      store.setChatSendCard?.({ ...curCard, to: [senderEmail], updatedAt: Date.now() }, sessionId);
+    }
+  }, [detail?.id, detail?.from?.email, sessionId, store]);
 
   React.useEffect(() => {
     if (confirmation) confirmCancelRef.current?.focus?.();
@@ -415,13 +425,14 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
     }
   }, [detail, replyOpen]);
 
-  const ensureReplyDraft = async (): Promise<DraftSnapshot | null> => {
+  const ensureReplyDraft = async (includeCc = replyAll): Promise<DraftSnapshot | null> => {
     if (!detail) return null;
-    if (replyDraft) return replyDraft;
+    const expectedKind = includeCc ? 'reply_all' : 'reply';
+    if (replyDraft && replyDraft.kind === expectedKind) return replyDraft;
     const createRes = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
       method: 'POST',
       body: JSON.stringify({
-        kind: 'reply',
+        kind: expectedKind,
         sourceMessageId: detail.id,
         to: [],
         cc: [],
@@ -511,6 +522,22 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
         }),
       });
       if (!sendRes.ok) {
+        if (sendRes.code === 'DLP_BLOCKED' || sendRes.code === 'SAFETY_UNAVAILABLE') {
+          store.setChatSendCard?.({
+            phase: 'blocked',
+            draftId: saved.draftId,
+            draftDigest: saved.draftDigest,
+            sourceMessageId: detail.id,
+            sourceFolderId: detail.folderId,
+            to: saved.to,
+            cc: saved.cc,
+            subject: saved.subject,
+            text: replyText,
+            errorCode: sendRes.code,
+            reasonText: sendRes.code === 'DLP_BLOCKED' ? '内容命中阻断规则，无法发送。' : '安全检查暂不可用，已阻断发送。',
+            updatedAt: Date.now(),
+          }, sessionId);
+        }
         setNotice(
           sendRes.code === 'DLP_BLOCKED'
             ? '内容命中阻断规则，无法发送。'
@@ -531,6 +558,21 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
           subject: saved.subject,
           text: replyText,
         });
+        store.setChatSendCard?.({
+          phase: 'blocked',
+          draftId: saved.draftId,
+          draftDigest: saved.draftDigest,
+          sourceMessageId: detail.id,
+          sourceFolderId: detail.folderId,
+          to: saved.to,
+          cc: saved.cc,
+          subject: saved.subject,
+          text: replyText,
+          confirmationId: sendRes.data.confirmationId,
+          challenges: sendRes.data.challenges,
+          errorCode: 'CONFIRMATION_REQUIRED',
+          updatedAt: Date.now(),
+        }, sessionId);
       } else {
         setConfirmation(null);
         if (sendRes.data.state === 'pending_undo') {
@@ -544,6 +586,19 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
             sourceMessageId: detail.id,
             sourceFolderId: detail.folderId,
           });
+        } else if (sendRes.data.state === 'sent' || sendRes.data.state === 'sent_unknown') {
+          store.setChatSendCard?.({
+            phase: sendRes.data.state === 'sent' ? 'sent' : 'sent_unknown',
+            draftId: saved.draftId,
+            sourceMessageId: detail.id,
+            sourceFolderId: detail.folderId,
+            to: saved.to,
+            cc: saved.cc,
+            subject: saved.subject,
+            text: replyText,
+            sendJobId: sendRes.data.sendJobId,
+            updatedAt: Date.now(),
+          }, sessionId);
         }
         setReplyText('');
         setReplyDraft(null);
@@ -656,6 +711,20 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
         }),
       });
       if (!sendRes.ok) {
+        if (sendRes.code === 'DLP_BLOCKED' || sendRes.code === 'SAFETY_UNAVAILABLE') {
+          store.setChatSendCard?.({
+            phase: 'blocked',
+            draftId: saved.draftId,
+            draftDigest: saved.draftDigest,
+            to: saved.to,
+            cc: saved.cc,
+            subject: saved.subject,
+            text: composeBody,
+            errorCode: sendRes.code,
+            reasonText: sendRes.code === 'DLP_BLOCKED' ? '内容命中阻断规则，无法发送。' : '安全检查暂不可用，已阻断发送。',
+            updatedAt: Date.now(),
+          }, sessionId);
+        }
         setNotice(
           sendRes.code === 'DLP_BLOCKED'
             ? '内容命中阻断规则，无法发送。'
@@ -676,6 +745,19 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
           subject: saved.subject,
           text: composeBody,
         });
+        store.setChatSendCard?.({
+          phase: 'blocked',
+          draftId: saved.draftId,
+          draftDigest: saved.draftDigest,
+          to: saved.to,
+          cc: saved.cc,
+          subject: saved.subject,
+          text: composeBody,
+          confirmationId: sendRes.data.confirmationId,
+          challenges: sendRes.data.challenges,
+          errorCode: 'CONFIRMATION_REQUIRED',
+          updatedAt: Date.now(),
+        }, sessionId);
       } else {
         setConfirmation(null);
         if (sendRes.data.state === 'pending_undo') {
@@ -687,6 +769,17 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
             subject: saved.subject,
             text: composeBody,
           });
+        } else if (sendRes.data.state === 'sent' || sendRes.data.state === 'sent_unknown') {
+          store.setChatSendCard?.({
+            phase: sendRes.data.state === 'sent' ? 'sent' : 'sent_unknown',
+            draftId: saved.draftId,
+            to: saved.to,
+            cc: saved.cc,
+            subject: saved.subject,
+            text: composeBody,
+            sendJobId: sendRes.data.sendJobId,
+            updatedAt: Date.now(),
+          }, sessionId);
         }
         setComposeDraft(null);
         setComposeToText('');
@@ -730,6 +823,18 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
             sourceMessageId: detail?.id ?? null,
             sourceFolderId: detail?.folderId ?? null,
           });
+        } else if (res.data.state === 'sent' || res.data.state === 'sent_unknown') {
+          store.setChatSendCard?.({
+            phase: res.data.state === 'sent' ? 'sent' : 'sent_unknown',
+            draftId: snapshotConf.draftId,
+            sourceMessageId: detail?.id ?? null,
+            sourceFolderId: detail?.folderId ?? null,
+            to: snapshotConf.to,
+            subject: snapshotConf.subject,
+            text: snapshotConf.text,
+            sendJobId: res.data.sendJobId,
+            updatedAt: Date.now(),
+          }, sessionId);
         }
         if (target?.mode === 'compose') {
           setComposeDraft(null);
@@ -1007,11 +1112,24 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                   {attachmentsExpanded ? (
                     <div className="fmail-right-pane-attach-row" aria-label="附件列表">
                       {nonInlineAttachments.slice(0, 6).map((att) => (
-                        <span key={att.id} className="fmail-right-pane-attach-chip" title={att.fileName}>
+                        <button
+                          key={att.id}
+                          type="button"
+                          className="fmail-right-pane-attach-chip"
+                          title={`在工作台查看附件：${att.fileName}`}
+                          onClick={() => {
+                            store.requestNavigation?.({
+                              view: 'mail',
+                              messageId: detail.id,
+                              folderId: detail.folderId,
+                            });
+                            store.openMailPanel?.();
+                          }}
+                        >
                           <IconPaperclip size={11} />
                           <span>{att.fileName}</span>
                           {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize)}</span> : null}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   ) : null}
@@ -1047,6 +1165,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                     folderId: detail.folderId,
                     subject: detail.subject || '（无主题）',
                     spamState: detail.spamState,
+                    fromEmail: detail.from?.email ?? null,
                   }, sessionId);
                   store.announce('已设为对话关联上下文');
                 }}
@@ -1085,10 +1204,27 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
               <div className="fmail-right-pane-reply-meta" data-testid="fmail-right-pane-reply-meta">
                 <span>
                   {[
-                    `收件人：${detail.from?.name || detail.from?.email || '未知发件人'}`,
-                    formatCcSummary(detail.cc) ? `抄送：${formatCcSummary(detail.cc)}` : '',
+                    `收件人：${replyDraft?.to?.length ? replyDraft.to.join('、') : (detail.from?.name || detail.from?.email || '未知发件人')}`,
+                    (replyAll || (replyDraft?.cc?.length ?? 0) > 0) && (replyDraft?.cc?.length ? formatCcSummary(replyDraft.cc) : formatCcSummary(detail.cc))
+                      ? `抄送：${replyDraft?.cc?.length ? formatCcSummary(replyDraft.cc) : formatCcSummary(detail.cc)}`
+                      : '',
                   ].filter(Boolean).join(' · ')}
                 </span>
+                {detail.cc.length > 0 ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={replyAll}
+                    className="fmail-inline-link"
+                    data-testid="fmail-right-pane-reply-all-toggle"
+                    onClick={() => {
+                      setReplyAll((prev) => !prev);
+                      setReplyDraft(null);
+                    }}
+                  >
+                    {replyAll ? '移除原抄送' : `包含原抄送（${detail.cc.length}）`}
+                  </button>
+                ) : null}
               </div>
               <textarea
                 ref={replyTextareaRef}

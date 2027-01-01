@@ -143,6 +143,7 @@ export interface BriefingScheduleTask {
   timeZone: string;
   weekdays: number[];
   targetSessionId: string | null;
+  workspaceId?: string | null;
   updatedAt: string | null;
   lastDelivery: ScheduleDeliveryReceipt | null;
   lastDeliveredAt: string | null;
@@ -503,6 +504,8 @@ export interface SendJobSnapshot {
   draftId: string;
   revision: number;
   errorCode: string | null;
+  sentAt?: string | null;
+  sentMessageId?: string | null;
   subject?: string;
   recipientCount?: number;
   reconcile?: { checkedAt: string | null; evidence: string | null; reason?: string | null } | null;
@@ -681,7 +684,10 @@ export interface ChatSendCardState {
   subject: string;
   text: string;
   attachmentCount?: number;
+  attachments?: Array<{ fileName: string; byteSize?: number }>;
   sendJobId?: string;
+  sentMessageId?: string | null;
+  sentAt?: string | null;
   cancelBefore?: string | null;
   undoWindowMs?: number | null;
   errorCode?: string | null;
@@ -815,6 +821,7 @@ export interface MailLinkedContext {
   folderId?: string;
   subject: string;
   spamState?: 'clean' | 'spam' | 'unknown';
+  fromEmail?: string | null;
 }
 
 export interface MailStoreSnapshot {
@@ -822,6 +829,7 @@ export interface MailStoreSnapshot {
   iamDenied: boolean;
   offline: boolean;
   bootstrap: BootstrapSnapshot | null;
+  safeListsVersion?: number;
   statusMessage: string;
   statusNonce?: number;
   toastItem?: MailToastItem | null;
@@ -950,6 +958,7 @@ export interface MailSharedStore {
     subjectSnapshot?: string;
   }): Promise<MailMessageSessionLink | null>;
   setEmbeddedChatOpen?(open: boolean): void;
+  notifySafeListsChanged?(): void;
   setEmbeddedChatState?(patch: Partial<MailEmbeddedChatState>): void;
   closeEmbeddedChat?(): void;
   updateEmbeddedLinkedContext?(ctx: MailLinkedContext | null): void;

@@ -100,6 +100,69 @@ export function ComposeRichEditor({
   const stageRef = React.useRef<HTMLDivElement | null>(null);
   const savedRangeRef = React.useRef<Range | null>(null);
   const lastHtmlRef = React.useRef<string>('');
+  const [activeFormats, setActiveFormats] = React.useState<{
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strikeThrough: boolean;
+    insertUnorderedList: boolean;
+    insertOrderedList: boolean;
+    h2: boolean;
+    h3: boolean;
+    blockquote: boolean;
+  }>({
+    bold: false,
+    italic: false,
+    underline: false,
+    strikeThrough: false,
+    insertUnorderedList: false,
+    insertOrderedList: false,
+    h2: false,
+    h3: false,
+    blockquote: false,
+  });
+
+  const refreshActiveFormats = React.useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const el = editableRef.current;
+    const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (el && sel?.anchorNode && typeof el.contains === 'function' && !el.contains(sel.anchorNode)) {
+      return;
+    }
+    const qState = (cmd: string): boolean => {
+      try {
+        return typeof document.queryCommandState === 'function' && Boolean(document.queryCommandState(cmd));
+      } catch {
+        return false;
+      }
+    };
+    let block = '';
+    try {
+      if (typeof document.queryCommandValue === 'function') {
+        block = String(document.queryCommandValue('formatBlock') ?? '').toLowerCase().replace(/[<>]/gu, '').trim();
+      }
+    } catch {
+      block = '';
+    }
+    setActiveFormats({
+      bold: qState('bold'),
+      italic: qState('italic'),
+      underline: qState('underline'),
+      strikeThrough: qState('strikeThrough'),
+      insertUnorderedList: qState('insertUnorderedList'),
+      insertOrderedList: qState('insertOrderedList'),
+      h2: block === 'h2',
+      h3: block === 'h3',
+      blockquote: block === 'blockquote',
+    });
+  }, [editableRef]);
+
+  React.useEffect(() => {
+    if (viewMode !== 'write' || editorFormat !== 'rich' || typeof document === 'undefined') return undefined;
+    const onSelChange = () => refreshActiveFormats();
+    document.addEventListener('selectionchange', onSelChange);
+    return () => document.removeEventListener('selectionchange', onSelChange);
+  }, [editorFormat, refreshActiveFormats, viewMode]);
 
   const { style: moreStyle, placement: morePlacement } = useFixedPopoverStyle(moreOpen, moreBtnRef, {
     align: 'left',
@@ -202,6 +265,7 @@ export function ComposeRichEditor({
       document.execCommand(cmd, false, value);
     }
     emitFromEditable();
+    refreshActiveFormats();
   }
 
   function insertSnippetHtml(snippetHtml: string, fallbackText = '') {
@@ -480,32 +544,32 @@ export function ComposeRichEditor({
             <IconRedo size={13} />
           </button>
           <span className="fmail-rich-sep" aria-hidden="true" />
-          <button type="button" className="fmail-rich-btn" aria-label="加粗" title="加粗 (⌘/Ctrl+B)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('bold')}>
+          <button type="button" className="fmail-rich-btn" aria-label="加粗" aria-pressed={activeFormats.bold} title="加粗 (⌘/Ctrl+B)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('bold')}>
             <IconBold size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="斜体" title="斜体 (⌘/Ctrl+I)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('italic')}>
+          <button type="button" className="fmail-rich-btn" aria-label="斜体" aria-pressed={activeFormats.italic} title="斜体 (⌘/Ctrl+I)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('italic')}>
             <IconItalic size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="下划线" title="下划线 (⌘/Ctrl+U)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('underline')}>
+          <button type="button" className="fmail-rich-btn" aria-label="下划线" aria-pressed={activeFormats.underline} title="下划线 (⌘/Ctrl+U)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('underline')}>
             <IconUnderline size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="删除线" title="删除线" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('strikeThrough')}>
+          <button type="button" className="fmail-rich-btn" aria-label="删除线" aria-pressed={activeFormats.strikeThrough} title="删除线" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('strikeThrough')}>
             <IconStrike size={13} />
           </button>
           <span className="fmail-rich-sep" aria-hidden="true" />
-          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="二级标题" title="二级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h2')}>
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="二级标题" aria-pressed={activeFormats.h2} title="二级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h2')}>
             H2
           </button>
-          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="三级标题" title="三级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h3')}>
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="三级标题" aria-pressed={activeFormats.h3} title="三级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h3')}>
             H3
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="项目符号" title="项目符号" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertUnorderedList')}>
+          <button type="button" className="fmail-rich-btn" aria-label="项目符号" aria-pressed={activeFormats.insertUnorderedList} title="项目符号" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertUnorderedList')}>
             <IconListBullet size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="编号列表" title="编号列表" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertOrderedList')}>
+          <button type="button" className="fmail-rich-btn" aria-label="编号列表" aria-pressed={activeFormats.insertOrderedList} title="编号列表" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertOrderedList')}>
             <IconListOrdered size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="引用块" title="引用块" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'blockquote')}>
+          <button type="button" className="fmail-rich-btn" aria-label="引用块" aria-pressed={activeFormats.blockquote} title="引用块" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'blockquote')}>
             <IconQuote size={13} />
           </button>
           <button

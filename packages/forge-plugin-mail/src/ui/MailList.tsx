@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { isImeEvent, useEscapeLayer } from '@heluo/forge-ui/runtime';
-import { EmptyMailboxIllustration, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
+import { EmptyMailboxIllustration, IconMailRead, IconMailUnread, IconPaperclip, IconSparkles } from './icons.tsx';
 import { buildMailMessageMenuActions, type MailMenuAction } from './native-context-menu.ts';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import type { MailContextMenuDispatch, MailListItem, MailSharedStore } from './types.ts';
@@ -574,7 +574,7 @@ export function MailList({
                       expandedGroupId: prev.expandedGroupId === action.id ? null : action.id,
                     } : null))}
                   >
-                    <span>{action.label}</span>
+                    <span>{action.label === '小原' ? <><IconSparkles size={13} /> 小原</> : action.label}</span>
                     <span className="fmail-context-menu-hint">▸</span>
                   </button>
                   {fallbackMenu.expandedGroupId === action.id ? (

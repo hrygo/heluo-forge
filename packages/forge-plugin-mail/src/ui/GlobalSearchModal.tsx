@@ -172,6 +172,12 @@ export function GlobalSearchModal({
   const [handoffBusy, setHandoffBusy] = React.useState(false);
   const [handoffError, setHandoffError] = React.useState('');
   const [recentList, setRecentList] = React.useState<string[]>(recentSearchesMemory);
+  const [previewDetail, setPreviewDetail] = React.useState<{
+    messageId: string;
+    ccSummary: string;
+    paragraphs: string[];
+  } | null>(null);
+  const previewSeqRef = React.useRef(0);
 
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
@@ -386,7 +392,48 @@ export function GlobalSearchModal({
 
   React.useEffect(() => {
     setHandoffError('');
-  }, [activeMailId]);
+    if (!open || !activeMailId) {
+      previewSeqRef.current += 1;
+      setPreviewDetail(null);
+      return undefined;
+    }
+    const seq = ++previewSeqRef.current;
+    setPreviewDetail(null);
+    void store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(activeMailId)}`)
+      .then((res) => {
+        if (seq !== previewSeqRef.current || !res.ok || !res.data || res.data.spamState !== 'clean') return;
+        const ccList = Array.isArray(res.data.cc) ? res.data.cc : [];
+        const ccLabels = ccList.map((entry) => {
+          if (typeof entry === 'string') return entry.trim();
+          if (entry && typeof entry === 'object') {
+            const rec = entry as { name?: string; email?: string };
+            return String(rec.name || rec.email || '').trim();
+          }
+          return '';
+        }).filter(Boolean);
+        const ccSummary = ccLabels.length > 3 ? `${ccLabels.slice(0, 3).join('、')} 等 ${ccLabels.length} 人` : ccLabels.join('、');
+        const rawText = res.data.bodyView?.kind === 'text'
+          ? res.data.bodyView.text
+          : (res.data.bodyView?.kind === 'html'
+            ? res.data.bodyView.sanitizedHtml
+              .replace(/<style[\s\S]*?<\/style>/giu, ' ')
+              .replace(/<script[\s\S]*?<\/script>/giu, ' ')
+              .replace(/<br\s*\/?>/giu, '\n')
+              .replace(/<\/(?:p|div|li|h[1-6])>/giu, '\n\n')
+              .replace(/<[^>]+>/gu, '')
+            : '');
+        const paragraphs = rawText
+          .split(/\n{2,}/u)
+          .map((p) => p.replace(/\s+/gu, ' ').trim())
+          .filter(Boolean)
+          .slice(0, 4);
+        setPreviewDetail({ messageId: activeMailId, ccSummary, paragraphs });
+      })
+      .catch(() => {});
+    return () => {
+      previewSeqRef.current += 1;
+    };
+  }, [activeMailId, open, store]);
 
   const appliedChips = React.useMemo<string[]>(() => {
     const af = result?.appliedFilters;
@@ -780,13 +827,34 @@ export function GlobalSearchModal({
                       {[
                         activeMail.direction === 'outbound' && activeMail.toSummary
                           ? `致：${activeMail.toSummary}`
-                          : (activeMail.from.name || activeMail.from.email),
+                          : (activeMail.from.name && activeMail.from.email && activeMail.from.name !== activeMail.from.email
+                            ? `${activeMail.from.name} <${activeMail.from.email}>`
+                            : (activeMail.from.name || activeMail.from.email)),
                         formatSearchTime(activeMail.receivedAt),
                       ].filter(Boolean).join(' · ')}
                     </span>
-                    <p className="fmail-search-preview-body">
-                      {highlightSearchText(activeMail.excerpt || activeMail.snippet || '暂无摘要内容。', query)}
-                    </p>
+                    {previewDetail?.messageId === activeMail.id && previewDetail.ccSummary ? (
+                      <span className="fmail-wb-item-meta">抄送：{previewDetail.ccSummary}</span>
+                    ) : null}
+                    {previewDetail?.messageId === activeMail.id && previewDetail.paragraphs.length > 0 ? (() => {
+                      const needle = stripSearchOperators(query).toLowerCase();
+                      const fallbackSnippet = (activeMail.excerpt || activeMail.snippet || '').trim();
+                      const joinedParas = previewDetail.paragraphs.join('\n').toLowerCase();
+                      const parasMatch = !needle || joinedParas.includes(needle);
+                      const showSnippetFirst = Boolean(fallbackSnippet && !parasMatch);
+                      return (
+                        <div className="fmail-search-preview-body">
+                          {showSnippetFirst ? <p>{highlightSearchText(fallbackSnippet, query)}</p> : null}
+                          {previewDetail.paragraphs.map((para, pIdx) => (
+                            showSnippetFirst && para === fallbackSnippet ? null : <p key={pIdx}>{highlightSearchText(para, query)}</p>
+                          ))}
+                        </div>
+                      );
+                    })() : (
+                      <p className="fmail-search-preview-body">
+                        {highlightSearchText(activeMail.excerpt || activeMail.snippet || '暂无摘要内容。', query)}
+                      </p>
+                    )}
                     {activeMail.attachments && activeMail.attachments.length > 0 ? (
                       <div className="fmail-search-attachments" data-testid="fmail-search-attachments">
                         <div className="fmail-wb-item-meta">

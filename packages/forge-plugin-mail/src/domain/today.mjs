@@ -177,6 +177,13 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
 
   const briefing = buildDeterministicBriefing(db, { accountId, sinceHours: 24, nowMs });
 
+  const completedTodayRow = db.prepare(
+    `SELECT COUNT(*) AS cnt
+     FROM mail_todo
+     WHERE account_id = ? AND status = 'done' AND substr(updated_at, 1, 10) = ?`,
+  ).get(accountId, todayDate);
+  const completedTodayCount = Number(completedTodayRow?.cnt ?? 0);
+
   return {
     generatedAt: nowIso,
     todayDate,
@@ -190,6 +197,7 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
       waitingTodoCount: waitingTodos.length,
       followingTodoCount: followingTodos.length,
       todayTodoCount: todayTodos.length,
+      completedTodayCount,
       pendingSends: pendingConfirmations.length + activeJobs,
       outstandingCommitments: outstandingCommitments.length,
     },

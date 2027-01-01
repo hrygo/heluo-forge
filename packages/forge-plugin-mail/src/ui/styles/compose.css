@@ -1,9 +1,9 @@
 .fmail-root .fmail-compose-panel {
   position: absolute;
   right: 0;
-  top: calc(66px + max(var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px)));
+  top: 0;
   bottom: 0;
-  width: clamp(420px, 46cqi, 600px);
+  width: var(--fmail-compose-width, clamp(420px, 46cqi, 600px));
   height: auto;
   z-index: var(--fui-z-local-overlay, 30);
   display: flex;
@@ -17,10 +17,10 @@
 }
 
 .fmail-root .fmail-compose-panel[data-fullscreen="true"] {
-  top: max(16px, var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px));
-  right: 16px;
-  bottom: 16px;
-  left: 16px;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   width: auto;
   height: auto;
 }
@@ -30,8 +30,8 @@
     display: none;
   }
   .fmail-root .fmail-main-grid[data-compose-open="true"] .fmail-reader-col {
-    width: 50%;
-    flex: 0 0 50%;
+    width: calc(100% - var(--fmail-compose-width, clamp(420px, 46cqi, 600px)));
+    flex: 0 0 calc(100% - var(--fmail-compose-width, clamp(420px, 46cqi, 600px)));
   }
 }
 
@@ -41,10 +41,10 @@
 
 @container fmail-root (max-width: 920px) {
   .fmail-root .fmail-compose-panel {
-    top: max(10px, var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px));
-    right: 10px;
-    bottom: 10px;
-    left: 10px;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: auto;
     height: auto;
   }
@@ -1004,7 +1004,7 @@
   display: flex;
   flex-direction: column;
   background: var(--fmail-surface);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .fmail-root .fmail-rich-editable {
@@ -1112,7 +1112,7 @@
   position: absolute;
   left: 20px;
   bottom: 34px;
-  z-index: var(--fui-z-popover, 100);
+  z-index: var(--fui-z-drawer-popover, 520);
   width: 248px;
   max-height: 220px;
   overflow-y: auto;
