@@ -1210,11 +1210,13 @@ export function Settings({ store }: SettingsProps) {
       {(connected || access.isLocalReadOnly) && !snap.iamDenied ? (
           <section className="fmail-settings-card" aria-label="本地附件空间">
             {(() => {
-              const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
+              const quotaBytes = typeof cacheStats?.quotaBytes === 'number' ? cacheStats.quotaBytes : 0;
+              const hasQuota = Number.isFinite(quotaBytes) && quotaBytes > 0;
               const usedBytes = cacheStats?.usedBytes ?? 0;
               const cleanableCount = cacheStats ? Math.max(0, (cacheStats.readyCount ?? 0) - (cacheStats.protectedCount ?? 0)) : 0;
-              const pct = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
-              const tone = pct >= 80 ? 'warn' : 'ok';
+              const protectedSuffix = (cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : '';
+              const pct = hasQuota ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
+              const tone = hasQuota && pct >= 80 ? 'warn' : 'ok';
               return (
                 <>
                   <div className="fmail-settings-card-head">
@@ -1225,10 +1227,15 @@ export function Settings({ store }: SettingsProps) {
                           读取本地附件空间失败。
                           <button type="button" className="fmail-inline-link" onClick={() => void loadCacheStats()}>重试</button>
                         </span>
-                      ) : (
+                      ) : hasQuota ? (
                         <span className="fmail-settings-hint">
                           已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
-                          {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用与孤立备份目录会保留不受影响。
+                          {protectedSuffix}。超出配额会自动清理最久未访问的文件，活跃草稿引用与孤立备份目录会保留不受影响。
+                        </span>
+                      ) : (
+                        <span className="fmail-settings-hint">
+                          已缓存 {cacheStats?.readyCount ?? 0} 个附件，共占用 {formatStorageBytes(usedBytes)}（不限配额）
+                          {protectedSuffix}。可在需要释放空间时手动清理，活跃草稿引用与孤立备份目录会保留不受影响。
                         </span>
                       )}
                     </div>
@@ -1289,19 +1296,33 @@ export function Settings({ store }: SettingsProps) {
                       </button>
                     )}
                   </div>
-                  <div
-                    className="fmail-cache-meter"
-                    data-tone={tone}
-                    data-testid="fmail-settings-cache-meter"
-                    aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)} / ${formatStorageBytes(quotaBytes)}（${pct}%）`}
-                  >
-                    <span className="fmail-cache-track" aria-hidden="true">
-                      <span className="fmail-cache-fill" style={{ width: `${pct}%` }} />
-                    </span>
-                    <span className="fmail-cache-label">
-                      {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}（{pct}%）
-                    </span>
-                  </div>
+                  {hasQuota ? (
+                    <div
+                      className="fmail-cache-meter"
+                      data-tone={tone}
+                      data-testid="fmail-settings-cache-meter"
+                      aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)} / ${formatStorageBytes(quotaBytes)}（${pct}%）`}
+                    >
+                      <span className="fmail-cache-track" aria-hidden="true">
+                        <span className="fmail-cache-fill" style={{ width: `${pct}%` }} />
+                      </span>
+                      <span className="fmail-cache-label">
+                        {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}（{pct}%）
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      className="fmail-cache-meter"
+                      data-tone="ok"
+                      data-unlimited="true"
+                      data-testid="fmail-settings-cache-meter"
+                      aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)}（不限配额）`}
+                    >
+                      <span className="fmail-cache-label">
+                        {formatStorageBytes(usedBytes)} · 不限配额
+                      </span>
+                    </div>
+                  )}
                 </>
               );
             })()}

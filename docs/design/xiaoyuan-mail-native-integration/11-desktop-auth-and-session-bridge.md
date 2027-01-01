@@ -288,9 +288,9 @@ stateDiagram-v2
     Connected --> NeedsLogin_Expired : "keepalive 返 AUTH_INTERACTIVE_REQUIRED 或 API 抛 SESSION_EXPIRED -> markSessionExpired"
     Connected --> Unavail_Mismatch : "静默刷新返 AUTH_ACCOUNT_MISMATCH -> markAccountMismatch"
 
-    Authorizing --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + abortAll 关窗)"
-    Connected --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + 停 keepalive + 清内存态)"
-    Unavail_Mismatch --> NeedsLogin_Initial : "iam/signed-out 或切换主体"
+    Authorizing --> NeedsLogin_Initial : "IAM 登出或切换主体（iam.watch） (reset + abortAll 关窗)"
+    Connected --> NeedsLogin_Initial : "IAM 登出或切换主体（iam.watch） (reset + 停 keepalive + 清内存态)"
+    Unavail_Mismatch --> NeedsLogin_Initial : "IAM 登出或切换主体（iam.watch）"
 ```
 
 #### 8.2.2 Client–Host 协同闭环（UI 驱动层）

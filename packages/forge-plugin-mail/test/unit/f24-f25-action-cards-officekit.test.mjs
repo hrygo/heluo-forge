@@ -529,6 +529,45 @@ test('F25 attachment-preview and office-kit-preview handle legacy Office, PDF sn
     }),
     (err) => err.details?.reason === 'office-kit-unavailable',
   );
+
+  // Cancellation with non-AbortError reason (matching dsh-office-kit contract) and output-too-large/invalid-output mapping.
+  const preAborted = new AbortController();
+  preAborted.abort(new Error('caller-cancelled'));
+  await assert.rejects(
+    () => renderOfficeAttachmentToPdf({
+      officeKit: { async convert() { throw new Error('must not run'); } },
+      accountId: 'acc_1', messageId: 'm_1', attachmentId: 'a_1', extension: 'docx', buffer: Buffer.from('x'), version: 'v1', signal: preAborted.signal,
+    }),
+    (err) => err.name === 'AbortError' && err.code === 'ABORT_ERR',
+  );
+  const midAbort = new AbortController();
+  const customReason = new Error('mid-flight-cancelled');
+  await assert.rejects(
+    () => renderOfficeAttachmentToPdf({
+      officeKit: {
+        async convert(_req, signal) {
+          midAbort.abort(customReason);
+          throw signal.reason;
+        },
+      },
+      accountId: 'acc_1', messageId: 'm_1', attachmentId: 'a_1', extension: 'docx', buffer: Buffer.from('x'), version: 'v1', signal: midAbort.signal,
+    }),
+    (err) => err.name === 'AbortError' && err.code === 'ABORT_ERR',
+  );
+  await assert.rejects(
+    () => renderOfficeAttachmentToPdf({
+      officeKit: { async convert() { throw Object.assign(new Error('too big'), { code: 'output-too-large' }); } },
+      accountId: 'acc_1', messageId: 'm_1', attachmentId: 'a_1', extension: 'docx', buffer: Buffer.from('x'), version: 'v1',
+    }),
+    (err) => err.code === 'INVALID_INPUT' && err.details?.reason === 'too-large-for-preview',
+  );
+  await assert.rejects(
+    () => renderOfficeAttachmentToPdf({
+      officeKit: { async convert() { throw Object.assign(new Error('bad pdf'), { code: 'invalid-output' }); } },
+      accountId: 'acc_1', messageId: 'm_1', attachmentId: 'a_1', extension: 'docx', buffer: Buffer.from('x'), version: 'v1',
+    }),
+    (err) => err.code === 'INVALID_INPUT' && err.details?.reason === 'corrupt-document',
+  );
 });
 
 test('F24 client.apply() registers MAIL_CREATE_TODO_ACTION even when actionCards injects before /availability resolves', async () => {

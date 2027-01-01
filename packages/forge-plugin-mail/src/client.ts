@@ -37,6 +37,7 @@ import {
 import { MailAssistantActions } from './ui/MailAssistantActions.tsx';
 import { MailCompanionHeaderButton } from './ui/MailCompanionHeaderButton.tsx';
 import { MailComposerDock } from './ui/MailComposerDock.tsx';
+import { MailEmbeddedChatPane } from './ui/MailEmbeddedChatPane.tsx';
 import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { MailRightPane } from './ui/MailRightPane.tsx';
@@ -58,6 +59,16 @@ import {
 } from './ui/native-shortcuts.ts';
 import { purgeMailBrowserStorage } from './ui/storage-hygiene.ts';
 import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
+import {
+  buildMailAttachmentsResourceUri,
+  buildMailMessageResourceUri,
+  buildMailThreadResourceUri,
+  createMailResourceProvider,
+  MAIL_RESOURCE_PROTOCOL,
+  MAIL_SUMMARY_RESOURCE_URI,
+  parseMailResourceUri,
+  type MailResourceProvider,
+} from './ui/mail-resources.ts';
 import {
   MAIL_USER_TEXT_RULE_ID,
   MailUserTextReference,
@@ -177,6 +188,7 @@ export function createMailStore(
     openChatView?: () => boolean;
     openPeerPanel?: (panelId: string) => boolean;
     openRightPane?: (target: RightPaneTarget, sessionId?: string | null) => boolean;
+    scheduleOpenRightPane?: (target: RightPaneTarget, sessionId: string) => boolean;
     getActiveSessionId?: () => string | null;
     toggleRightPane?: (sessionId?: string | null) => boolean;
     handoffToChatDraft?: (
@@ -186,6 +198,9 @@ export function createMailStore(
     consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
     editMailWorkspaceProject?: (workspaceId: string) => boolean;
     onEmbeddedChatTeardown?: () => void;
+    onResourcesTeardown?: () => void;
+    onResourcesSync?: () => void;
+    onResourcesChanged?: () => void;
     resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
     openMessageContextMenu?: (item: MailListItem, point: { x: number; y: number }) => boolean;
     registerContextMenuDispatcher?: (dispatch: MailContextMenuDispatch | null) => () => void;
@@ -292,6 +307,7 @@ export function createMailStore(
     if (code === 'IAM_DENIED') {
       abortInFlightRequests();
       hooks.onEmbeddedChatTeardown?.();
+      hooks.onResourcesTeardown?.();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -347,6 +363,7 @@ export function createMailStore(
     if (code === 'MAIL_NOT_BOUND') {
       const reason = typeof details?.reason === 'string' ? details.reason : null;
       if (reason === 'account-mismatch' || reason === 'email-unmapped' || reason === 'config-missing') {
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -381,6 +398,11 @@ export function createMailStore(
           },
         });
       } else if (reason === 'initial') {
+        if (!snapshot.bootstrap.bound && snapshot.bootstrap.localReadOnly === true) {
+          // Stay in local read-only mode without tearing down resources or looping /bootstrap.
+          return;
+        }
+        hooks.onResourcesTeardown?.();
         emit({
           ...emptySessionState,
           pendingNavigation: null,
@@ -520,6 +542,7 @@ export function createMailStore(
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
       if (!nextAccess.canBrowseLocal || accountChanged) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         if (accountChanged) purgeMailBrowserStorage(prevAccountId);
         if (!nextAccess.canBrowseLocal) purgeMailBrowserStorage(null);
@@ -546,6 +569,10 @@ export function createMailStore(
         nextPatch.relayBanner = res.data.relayBanner ?? null;
       }
       emit(nextPatch);
+      if (nextAccess.canBrowseLocal) {
+        hooks.onResourcesSync?.();
+        hooks.onResourcesChanged?.();
+      }
       return res.data;
     })();
     bootstrapInFlight = run;
@@ -578,6 +605,7 @@ export function createMailStore(
       }
       if (isHardUnavailable) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -657,7 +685,10 @@ export function createMailStore(
     },
     setSyncInFlight(inFlight) {
       const next = Boolean(inFlight);
-      if (Boolean(snapshot.syncInFlight) !== next) emit({ syncInFlight: next });
+      if (Boolean(snapshot.syncInFlight) !== next) {
+        emit({ syncInFlight: next });
+        if (!next) hooks.onResourcesChanged?.();
+      }
     },
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
@@ -671,6 +702,7 @@ export function createMailStore(
           unreadCount: count,
         },
       });
+      hooks.onResourcesChanged?.();
     },
     setActiveDraftCount(count) {
       if (!snapshot.bootstrap) return;
@@ -682,6 +714,7 @@ export function createMailStore(
           activeDraftCount: safeCount,
         },
       });
+      hooks.onResourcesChanged?.();
     },
     setSummaryCounts(counts) {
       const patch: Partial<MailStoreSnapshot> = {};
@@ -698,7 +731,10 @@ export function createMailStore(
         const nextKey = counts.relayBanner ? `${counts.relayBanner.kind}:${counts.relayBanner.id}:${counts.relayBanner.state}` : '';
         if (prevKey !== nextKey) patch.relayBanner = counts.relayBanner ?? null;
       }
-      if (Object.keys(patch).length > 0) emit(patch);
+      if (Object.keys(patch).length > 0) {
+        emit(patch);
+        hooks.onResourcesChanged?.();
+      }
     },
     setQuickOverlayOpen(open) {
       const next = Boolean(open);
@@ -747,6 +783,9 @@ export function createMailStore(
         return true;
       }
       if (options?.fallbackToMailPanel === false) {
+        if (sid && typeof hooks.scheduleOpenRightPane === 'function' && hooks.scheduleOpenRightPane(target, sid)) {
+          return false;
+        }
         emit({ statusMessage: '目标对话暂不可用，请切换至对应会话或打开“小原邮件”工作台查看' });
         return false;
       }
@@ -975,6 +1014,7 @@ export function createMailStore(
     },
     notifySafeListsChanged() {
       emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
+      hooks.onResourcesChanged?.();
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -1182,6 +1222,11 @@ interface SlotContext {
   locale?: {
     register?: (namespace: string, dict: Record<string, unknown>) => (() => void) | void;
   };
+  resources?: {
+    register: (provider: MailResourceProvider) => () => void;
+    pin?: (address: string, signal: AbortSignal) => void;
+    source?: (address: string) => unknown;
+  };
   inject?: (services: string[], callback: (scope: SlotContext) => void | (() => void)) => unknown;
   get?: (name: string) => unknown;
   effect?: (callback: () => void | (() => void)) => unknown;
@@ -1299,6 +1344,13 @@ export function apply(ctx: SlotContext): void {
     hide?: (tabId: string) => void;
   } | null = null;
   const openedTabIdBySession = new Map<string, string>();
+  const RIGHT_PANE_OPEN_RETRY_DELAYS_MS = [40, 120, 260, 500, 900] as const;
+  let pendingRightPaneCancel: (() => void) | null = null;
+  const cancelPendingRightPaneOpen = (): void => {
+    const cancel = pendingRightPaneCancel;
+    pendingRightPaneCancel = null;
+    cancel?.();
+  };
   let settingsNavigationRef: unknown = readOptionalService(ctx, 'settingsNavigation');
   const settingsNavListeners = new Set<() => void>();
   const notifySettingsNav = () => {
@@ -1364,11 +1416,14 @@ export function apply(ctx: SlotContext): void {
       Body: React.ComponentType<MailActionCardBodyProps>;
     }) => (() => void) | void;
   } | null = null;
+  let resourcesRef: SlotContext['resources'] | null = null;
+  const resourceInvalidationListeners = new Set<() => void>();
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
   let contextMenuDisposer: (() => void) | null = null;
   let shortcutsDisposer: (() => void) | null = null;
   let actionCardDisposer: (() => void) | null = null;
+  let resourcesDisposer: (() => void) | null = null;
   let contextMenuDispatcher: MailContextMenuDispatch | null = null;
   let currentActivePanelId: string | null = null;
   const rightPaneDisposers: Array<() => void> = [];
@@ -1607,6 +1662,7 @@ export function apply(ctx: SlotContext): void {
         if (typeof sidebarRightRef.openTabIn !== 'function') return false;
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
         if (typeof tabId === 'string' && tabId) {
+          cancelPendingRightPaneOpen();
           openedTabIdBySession.set(reqSid, tabId);
           store.setRightPaneOpen?.(true, reqSid);
           return true;
@@ -1614,6 +1670,7 @@ export function apply(ctx: SlotContext): void {
         return false;
       }
       if (typeof sidebarRightRef.openTab !== 'function') return false;
+      cancelPendingRightPaneOpen();
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
       const synced = syncRightPaneMirror(reqSid ?? onScreenSid);
       if (synced === null) {
@@ -1623,6 +1680,100 @@ export function apply(ctx: SlotContext): void {
     } catch {
       return false;
     }
+  };
+
+  const scheduleOpenRightPaneHook = (_target: RightPaneTarget, sessionId: string): boolean => {
+    cancelPendingRightPaneOpen();
+    const reqSid = normHostSid(sessionId);
+    if (!reqSid || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+      return false;
+    }
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsubMounted: (() => void) | null = null;
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (unsubMounted) {
+        const fn = unsubMounted;
+        unsubMounted = null;
+        try {
+          fn();
+        } catch {
+          // Ignore host subscription teardown errors.
+        }
+      }
+      if (pendingRightPaneCancel === stop) {
+        pendingRightPaneCancel = null;
+      }
+    };
+    const tryOpen = (): boolean => {
+      if (finished || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+        stop();
+        return false;
+      }
+      try {
+        const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+        if (onScreenSid === reqSid && typeof sidebarRightRef.openTab === 'function') {
+          sidebarRightRef.openTab(MAIN_PANEL_KEY);
+          const synced = syncRightPaneMirror(reqSid);
+          if (synced === null) {
+            store.setRightPaneOpen?.(true, reqSid);
+          }
+          stop();
+          return true;
+        }
+        if (typeof sidebarRightRef.openTabIn === 'function') {
+          const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
+          if (typeof tabId === 'string' && tabId) {
+            openedTabIdBySession.set(reqSid, tabId);
+            store.setRightPaneOpen?.(true, reqSid);
+            stop();
+            return true;
+          }
+        }
+      } catch {
+        // Keep bounded retry running until deadline expires.
+      }
+      return false;
+    };
+    pendingRightPaneCancel = stop;
+    if (typeof sidebarRightRef.mounted?.subscribe === 'function') {
+      try {
+        const res = sidebarRightRef.mounted.subscribe(() => {
+          if (finished || disposed || !mounted || !sidebarRightRef) return;
+          const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+          if (onScreenSid === reqSid) {
+            void tryOpen();
+          }
+        });
+        if (typeof res === 'function') unsubMounted = res;
+      } catch {
+        // Fall back to bounded timer retries below.
+      }
+    }
+    const scheduleStep = (idx: number) => {
+      if (finished) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (finished) return;
+        if (tryOpen()) return;
+        if (idx + 1 < RIGHT_PANE_OPEN_RETRY_DELAYS_MS.length) {
+          scheduleStep(idx + 1);
+        } else {
+          stop();
+          if (!disposed && mounted) {
+            store.announce('目标对话暂不可用，请切换至对应会话或打开“小原邮件”工作台查看');
+          }
+        }
+      }, RIGHT_PANE_OPEN_RETRY_DELAYS_MS[idx]);
+    };
+    scheduleStep(0);
+    return true;
   };
 
   const toggleRightPaneHook = (sessionId?: string | null): boolean => {
@@ -2260,6 +2411,7 @@ export function apply(ctx: SlotContext): void {
     openChatView,
     openPeerPanel,
     openRightPane: openRightPaneHook,
+    scheduleOpenRightPane: scheduleOpenRightPaneHook,
     toggleRightPane: toggleRightPaneHook,
     getActiveSessionId: () => activeSessionIdFromCapsule
       ?? (typeof sessionsRef?.getActiveSessionId === 'function' ? sessionsRef.getActiveSessionId() : sessionsRef?.activeSessionId)
@@ -2270,6 +2422,12 @@ export function apply(ctx: SlotContext): void {
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
     onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
+    onResourcesTeardown: () => {
+      cancelPendingRightPaneOpen();
+      disposeResources();
+    },
+    onResourcesSync: () => syncResourcesRegistration(),
+    onResourcesChanged: () => notifyResourcesChanged(),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== 'function') {
@@ -2581,6 +2739,52 @@ export function apply(ctx: SlotContext): void {
       } catch {
         // Ignore shortcut disposal errors.
       }
+    }
+  }
+
+  function notifyResourcesChanged(): void {
+    for (const listener of [...resourceInvalidationListeners]) {
+      try {
+        listener();
+      } catch {
+        // Ignore subscriber errors.
+      }
+    }
+  }
+
+  function disposeResources(): void {
+    const fn = resourcesDisposer;
+    resourcesDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore resource provider disposal errors.
+      }
+    }
+  }
+
+  function syncResourcesRegistration(): void {
+    const snap = store.getSnapshot();
+    const canExpose = mounted && !disposed && !snap.iamDenied && resolveMailAccess(snap).canBrowseLocal;
+    if (!canExpose || !resourcesRef || typeof resourcesRef.register !== 'function') {
+      disposeResources();
+      return;
+    }
+    if (resourcesDisposer) return;
+    try {
+      const dispose = resourcesRef.register(createMailResourceProvider({
+        store,
+        subscribeInvalidations: (listener) => {
+          resourceInvalidationListeners.add(listener);
+          return () => {
+            resourceInvalidationListeners.delete(listener);
+          };
+        },
+      }));
+      resourcesDisposer = typeof dispose === 'function' ? dispose : () => {};
+    } catch {
+      resourcesDisposer = null;
     }
   }
 
@@ -2993,6 +3197,22 @@ export function apply(ctx: SlotContext): void {
       if (typeof disposeActionCardsSvc === 'function') cleanupListeners.push(disposeActionCardsSvc as () => void);
     } catch {
       // Optional actionCards service unavailable.
+    }
+    try {
+      const disposeResourcesSvc = ctx.inject(['resources'], (scope) => {
+        const owned = (scope as unknown as { resources?: SlotContext['resources'] })?.resources ?? null;
+        resourcesRef = owned;
+        syncResourcesRegistration();
+        return () => {
+          if (resourcesRef === owned) {
+            resourcesRef = null;
+            disposeResources();
+          }
+        };
+      });
+      if (typeof disposeResourcesSvc === 'function') cleanupListeners.push(disposeResourcesSvc as () => void);
+    } catch {
+      // Optional resources service unavailable.
     }
   }
 
@@ -3509,6 +3729,7 @@ export function apply(ctx: SlotContext): void {
     syncContextMenuRegistration();
     syncShortcutsRegistration();
     syncActionCardRegistration();
+    syncResourcesRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -3526,6 +3747,8 @@ export function apply(ctx: SlotContext): void {
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
+    cancelPendingRightPaneOpen();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -3648,6 +3871,9 @@ export function apply(ctx: SlotContext): void {
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
+    cancelPendingRightPaneOpen();
+    resourceInvalidationListeners.clear();
     contextMenuDispatcher = null;
     currentActivePanelId = null;
     unmountRightPaneTab();
@@ -3703,6 +3929,7 @@ export {
   MailAuthTurnCard,
   MailCompanionHeaderButton,
   MailComposerDock,
+  MailEmbeddedChatPane,
   MailInputDock,
   MailList,
   MailRightPane,
@@ -3712,8 +3939,15 @@ export {
   MAIL_COMMAND_NAME,
   MAIL_CREATE_TODO_ACTION,
   MAIL_MESSAGE_MENU_TARGET,
+  MAIL_RESOURCE_PROTOCOL,
+  MAIL_SUMMARY_RESOURCE_URI,
   MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID,
+  buildMailAttachmentsResourceUri,
+  buildMailMessageResourceUri,
+  buildMailThreadResourceUri,
+  createMailResourceProvider,
+  parseMailResourceUri,
   QuickOverlay,
   resolveQuickOverlayAnchorRect,
   Reader,

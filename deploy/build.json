@@ -5,6 +5,6 @@
       "forge-plugin-experts": "dev",
       "forge-plugin-meeting": "dev"
     },
-    "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts, forge-plugin-mail, forge-plugin-meeting"
+    "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts, forge-plugin-meeting"
   }
 }

@@ -547,3 +547,22 @@ test('the README states the universal base status honestly without R&D leakage',
   assert.doesNotMatch(text, /cordis\.patch\.engineering\.yml/);
   assert.doesNotMatch(text, /issue-delivery|dop|gh\s+CLI|企业研发工具/u);
 });
+
+test('040G-Q2/Q7 guard: base patch never disables built-in actionCards, userQuestions, tool-ask-user, or resources', async () => {
+  const text = await read(BASE_PATCH);
+  const protectedIds = [
+    'action-cards',
+    'client-ui-action-cards',
+    'user-questions',
+    'ui-user-questions',
+    'tool-ask-user',
+    'resources',
+  ];
+  const blocks = text.split(/^(?=- id: )/mu);
+  for (const id of protectedIds) {
+    const matching = blocks.filter((block) => block.startsWith(`- id: ${id}\n`) || block.startsWith(`- id: ${id}\r\n`));
+    for (const block of matching) {
+      assert.doesNotMatch(block, /^\s*disabled:\s*(?!false\b)/mu, `enterprise base patch must not disable ${id}`);
+    }
+  }
+});

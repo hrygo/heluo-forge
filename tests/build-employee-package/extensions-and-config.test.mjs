@@ -341,11 +341,11 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, mailEntry, meetingEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, { ...mailEntry, disabled: true }, { ...meetingEntry, networkZones: ['dev'], disabled: true },
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, mailEntry, { ...meetingEntry, networkZones: ['dev'], disabled: true },
   ]);
   const pptArchive = writeSyntheticPptReportArchive(t);
   const pptPointer = pptReportPointerValuesOf(pptArchive);
-  // The meeting plugin ships with the repository's list and is disabled there, as mail is: its one
+  // The meeting plugin ships with the repository's list and is disabled there: its one
   // key is required and travels with the package, so turning it on needs no value on the desk.
   assert.deepEqual(meetingEntry, { role: 'meeting', package: '@heluo/forge-plugin-meeting', directory: 'forge-plugin-meeting', zoneKey: true });
   const document = recordOf({ ...VALUES, ...rules, ...XIAOYUAN, ...DOCS, ...MAIL, ...MEETING, ...pptPointer });
@@ -379,7 +379,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
   // The meeting plugin is in the package with its address, and its row says it is not selected on installation.
   assert.deepEqual(enterpriseConfigOf(production.output).config.meeting, { serverUrl: MEETING['plugin.meeting.serverUrl'] });
-  assert.deepEqual(production.packages.filter(({ disabled }) => disabled).map(({ role }) => role), ['experts', 'devops-workbench', 'mail', 'meeting']);
+  assert.deepEqual(production.packages.filter(({ disabled }) => disabled).map(({ role }) => role), ['experts', 'devops-workbench', 'meeting']);
   assert.deepEqual(production.deliveredSecrets.filter((name) => name.startsWith('xiaoyuan.')), ['xiaoyuan.dev.pulsarToken', 'xiaoyuan.office.pulsarToken']);
   assert.equal(inspectEmployeePackage(production.output).ok, true);
 
@@ -429,9 +429,9 @@ test('a desktop extension listed as disabled is still built and staged, and its 
     assert.equal(sha256Of(readFileSync(join(built.output, row.file))), row.sha256);
   }
 
-  // The repository's own build configuration disables the DOP workbench, experts (still limited to dev), mail and the meeting plugin.
+  // The repository's own build configuration disables the DOP workbench, experts (still limited to dev) and the meeting plugin.
   assert.deepEqual(desktopExtensionsOf(buildConfigOf(TOOL_ROOT)).filter(({ disabled }) => disabled).map(({ directory }) => directory),
-    ['forge-plugin-experts', 'forge-plugin-devops-workbench', 'forge-plugin-mail', 'forge-plugin-meeting']);
+    ['forge-plugin-experts', 'forge-plugin-devops-workbench', 'forge-plugin-meeting']);
 });
 
 test('a refused Xiaoyuan value is refused by its path, before the first build', (t) => {

@@ -6,16 +6,16 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-046 |
 | 文档名称 | 小原邮件 DSH 插件全栈体验优化设计与差距分析 |
-| 版本 | V1.2.0 |
+| 版本 | V1.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 负责 | 小原邮件模块（代拟） |
 | 编制 | 代拟 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-31 |
-| 门禁 | Wave 1–8 离线代码、单测、构建与双端 ASAR 槽位兼容探针已通过；企业 IAM/Coremail M2 实机联调与桌面目视验收待验 |
-| 模块状态 | Wave 1–8 及 F1–F20 终态离线对齐实现与单测已就绪（当前在 `deploy/build.json` 中保持按配置禁用），待企业实机与双主题目视验收 |
+| 最后更新 | 2027-01-01 |
+| 门禁 | `origin/alpha`（`.dsh-version = 0.4.0-rc.2`）下 `F1`–`F30`、`Q6` `dsh-resource://mail/*`、`040D-Q2` 默认不限总缓存配额与 `040G-Q2/Q7` 预设守卫（SQLite `v13` / 33 张 `STRICT` 表 + 26 条索引）离线代码、构建与单测已就绪；macOS `dsh-office-kit@0.4.0-rc.2` 活探针（`5/5`）、隔离 `0.4.0-rc.2 --profile web` 浏览器活验、锁定基线 M0-B/FTS5/ASAR 探针（`27/27 + 1/1`、`liveSchedule 6/6`）与企业员工包离线安装/升级/回滚演练（`80/80`）均已通过；真实企业 IAM/Coremail XT5 M2 联调、Windows/银河麒麟 `officeKit` 探针及真实桌面宿主双主题目视验收仍待验 |
+| 模块状态 | `F1`–`F30` 与 `Q6` 资源协议已完成离线实现、macOS `officeKit` 及隔离 `0.4.0-rc.2` 活宿主验证（当前在 `deploy/build.json` 中保持按配置禁用），待企业实机与桌面宿主双主题目视验收 |
 
 > **编制依据**：基于 2026-12-30 多源只读核验成果编制——① `HeLuoForge` 仓库 `@heluo/forge-plugin-mail` 与 `@heluo/forge-ui` 源码及离线单测；② 本机运行态 `小原 Work`（原生 `@heluo/forge-plugin-mail`）、`DeepSeek Harness` 与 `小原 Mail` 后台无抢焦点只读观测；③ 参考 Stitch 项目 `2044796599449471543`（独立原生端 `Opt-01`–`Opt-19`）与目标 Stitch 项目 `2902248921727723040`（`01`–`03`、`F1`–`F16`、`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`）；④ `Zy-Mail` 仓库 `packages/dsh-mail` 宿主集成契约。
 >
@@ -29,10 +29,10 @@
 
 | 事实类别 | 核验对象与关键事实 | 边界说明 |
 | --- | --- | --- |
-| **① 源码实现与本地离线单测** | `packages/forge-plugin-mail` 已实装 Stage 1–4 关键切面与 `F1`–`F20` 终态交互对齐：SQLite `schema_version = 11`（30 张 `STRICT` 表，含 `mail_todo.substeps_json` 与 `mail_knowledge_revision`）、`src/routes/*.mjs` 领域路由（含 `auth-routes.mjs` 独立断连清空接口 `POST /auth/disconnect` 与 `recall-requests/:id/{reconcile,resolve}`）、7 枚只读原生工具（`forge_mail_*`）与随包 Skill、`MailAuthOnboardingCard`、`MailChatCards`（含 `DLP_CONFIRM_REQUIRED` 敏感确认卡）、`ComposerCapsule` 四态胶囊、`QuickOverlay` 右侧停靠与密度档位、`GlobalToast` 全局撤销轻提示与 `@heluo/forge-ui` 可展开 `+N` 横幅队列、非阻塞侧边写信抽屉（`26 MB` 附件上限与纯文本切换）、`TodayWorkbench` 子步骤/承诺卡片与解耦 `BriefingDrawer`、条件化关联待办三按钮弹窗、去语法泄漏 `GlobalSearchModal`、`KnowledgeWorkbench` 版本无损恢复与右侧互斥抽屉、`PriorityRulesPanel`（清洁邮件扫描与严禁覆盖手动判级护栏）、中文变量 `TemplatesPanel`、`AttachmentLightbox` 多标签/ZIP/`> 2 MB` 文本截断预览与统一投递/撤回待核验对账台，以及原生 DSH 伴读开关/跨会话交接/防贪婪引用芯片/右键延后子菜单；`@heluo/forge-ui` 提供 57 项 `LIVE_DSW_TOKENS` 与 `--fui-*` 语义层 | 全部位于 `HeLuoForge` 仓库离线代码与单测层；真实企业 IAM/Coremail 与桌面宿主目视验收仍待执行 |
+| **① 源码实现与本地离线单测** | `packages/forge-plugin-mail` 已在 `origin/alpha`（`.dsh-version = 0.4.0-rc.2`）实装 Stage 1–4、Wave 1–8 与 `F1`–`F30`（含 `Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议、`040D-Q2` 默认不限总缓存配额与 `040G-Q2/Q7` 企业预设守卫）：SQLite `schema_version = 13`（33 张 `STRICT` 表 + 26 条索引，含 `mail_workspace_binding`、`mail_message_session`、`mail_todo.substeps_json`、`mail_knowledge_revision` 与 `mail_daily_schedule`）、`src/routes/*.mjs` 领域路由（含 `POST /auth/disconnect` 与 `recall-requests/:id/{reconcile,resolve}`）、7 枚只读原生工具（`forge_mail_*`）与随包 Skill、`MailAuthOnboardingCard`、`MailChatCards`（含 `DLP_CONFIRM_REQUIRED` 敏感确认卡与 `MailSendLifecycleCard` 四态发信卡）、`MailActionCardBody`（`forge-mail.create-todo`）、`ComposerCapsule` 四态胶囊、`QuickOverlay` 右侧停靠与密度档位、`GlobalToast` 全局撤销轻提示与 `@heluo/forge-ui` 可展开 `+N` 横幅队列、非阻塞侧边写信抽屉（`26 MB` 附件上限与纯文本切换）、`TodayWorkbench` 子步骤/承诺卡片与解耦 `BriefingDrawer`、条件化关联待办三按钮弹窗、去语法泄漏 `GlobalSearchModal`、`KnowledgeWorkbench` 版本无损恢复与右侧互斥抽屉、`PriorityRulesPanel`（清洁邮件扫描与严禁覆盖手动判级护栏）、中文变量 `TemplatesPanel`、`AttachmentLightbox` 多标签/ZIP/`> 2 MB` 文本截断与 `officeKit` 高保真预览、统一投递/撤回待核验对账台、默认工作区「小原邮件WS」与页内原生嵌入式伴读对话栏 `MailEmbeddedChatPane`，以及原生 DSH 伴读开关/跨会话交接/防贪婪引用芯片/右键延后子菜单；`@heluo/forge-ui` 提供 57 项 `LIVE_DSW_TOKENS` 与 `--fui-*` 语义层 | 全部位于 `HeLuoForge` 仓库离线代码与单测层；真实企业 IAM/Coremail XT5、Windows/银河麒麟 `officeKit` 与真实桌面宿主目视验收仍待执行 |
 | **② 本机运行态后台只读观测** | ① `小原 Work`（主窗 `1447×949`）已加载原生 `@heluo/forge-plugin-mail`（侧栏 `小原邮件` `order: 30`，顶栏 4 Tab 已实装，`ComposerCapsule` 与 3 段式 `QuickOverlay` 可展开）；② `DeepSeek Harness` 独立宿主对话输入框仍挂载旧版 `dsh-mail` 胶囊，实证 `D-05` 在独立 DSH 宿主上仍存在；③ `小原 Mail` 独立桌面进程仅作外部对照参照 | 观测全程零切前台、零焦点抢占、零写操作；实机暴露收发箱 3 层堆叠、阅读器工具栏拥挤、`今日聚焦` 渲染 4 个全 `0` 大圆角统计盒及 `QuickOverlay` 挤压与空 `0` 指标等 UX 差距 |
-| **③ Stitch 基线与目标画布** | 参考项目 `2044796599449471543` 覆盖独立原生桌面端 `Opt-01`–`Opt-19` 工艺基准；目标项目 `2902248921727723040` 完成 `DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03` 基线及 `F1`–`F16` 全量 DSH 融合界面设计（含全屏深色模式样板屏 `F16`） | `01`/`02` 为历史 Stage 1 基线，`03` 忠实还原 `v0.3.2` 实机 7 类 UX 断点，`F1`–`F16` 为统一壳层、纯人话 UI、对齐最新 `origin/main` 契约的目标实现设计稿 |
-| **④ 仍待实机与企业联调项** | `M0-B` 宿主能力探针在锁定基线下的复测（定时调度、主对话推送、宿主通知与 `ctx.llm` 公开契约）、真实企业 IAM 与 Coremail M2 联调、桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收、真实桌面宿主亮暗双模式与 S5 卡片目视验收 | 在未完成真实企业联调与 UI 门禁前，`@heluo/forge-plugin-mail` 继续受限于默认禁用红线 |
+| **③ Stitch 基线与目标画布** | 参考项目 `2044796599449471543` 覆盖独立原生桌面端 `Opt-01`–`Opt-19` 工艺基准；目标项目 `2902248921727723040` 完成 `DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03` 基线及 `F1`–`F30` 全量 DSH 融合界面设计（共 **35 个**画布节点，含全屏深色样板 `F16`、原生槽位深化 `F17`–`F20`、对话零跳转与高 ROI 融合 `F21`–`F27` 及「小原邮件WS」页内嵌入式伴读栏 `F28`–`F30`） | `01`/`02` 为历史 Stage 1 基线，`03` 忠实还原 `v0.3.2` 实机 7 类 UX 断点，`F1`–`F30` 为统一壳层、纯人话 UI、对齐 `origin/alpha`（`0.4.0-rc.2`）契约的目标实现设计稿 |
+| **④ 仍待实机与企业联调项** | 锁定 `0.4.0-rc.2` 基线下已完成 macOS `dsh-office-kit@0.4.0-rc.2` 活探针（`5/5`）、隔离 `0.4.0-rc.2 --profile web` 浏览器活验、`run-mail-m0b-probe.mjs`（`FTS5` + ASAR `27/27 + 1/1` + `liveSchedule 6/6`）及 `80/80` 企业员工包离线安装/升级/回滚演练；真实企业 IAM 与 Coremail XT5 M2 联调、Windows/银河麒麟 `officeKit` 探针、桌面端流式下载/原生文件动作与上传代理重建 `.app` 实机验收及真实桌面宿主亮暗双主题与跨插件 `dsh-resource://mail/*` 消费目视验收仍待完成 | 在未完成真实企业联调与 UI 门禁前，`@heluo/forge-plugin-mail` 继续受限于默认禁用红线 |
 
 ### 1.2 `CORP-DSH-PLAN-053`（`D-01`–`D-12`）实测核对
 
@@ -196,6 +196,6 @@
 
 | 类别 | 事项 | 当前状态 | 后续门禁 / 验收要求 |
 | --- | --- | --- | --- |
-| **设计文档与 Stitch 基线** | Stitch `2902248921727723040`（`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03`、`F1`–`F20` 共 **25 个**画布节点，含全屏深色样板 `F16` 与原生槽位深化 `F17`–`F20`）与 `CORP-DSH-DESIGN-046`（V1.2.0）、`CORP-DSH-DESIGN-040`、`docs/design/README.md` 同步沉淀 | **已完成全量设计与终态文档同步** | 仓库文档检查与全量 `pnpm check` 通过 |
-| **代码实现：Wave 1–8（`F1`–`F20`）** | `@heluo/forge-plugin-mail` 已完成 Wave 1–6（`F1`–`F16` / SQLite v10）及 Wave 7–8（`F17`–`F20`：Host `/references/search`·`/references/serialize`·`/briefing/schedule*`、`@` 多源共存/`Tab` 目录钻取/`userText`+`conversation.user.text.node` 折叠芯片、`/mail` 原生徽标快捷选择器、`conversation.input.dock` `order: 10`、`conversation.session.header.utilities`、`conversation.chat.assistant-actions` + `uiConversation.events` 归属追踪、`uiWorkspace` 跨会话 `P13` 会话隔离 / `R7` 草稿交接、伴读双向编辑、`useContextMenu`/`contextMenus` 原生右键菜单、3 可改键 / 2 只读分层 `shortcuts` 目录、`BriefingScheduleCard`（含「前往定时任务管理」跳转 `schedules`）及 `mock-host.ts` / M0-B 探针 27 项槽位同步） | **已完成离线实现、构建与单测** | `pnpm --filter @heluo/forge-plugin-mail check && test`（含 `@heluo/forge-ui/testing` 8 项守卫、双端 ASAR `27/27` 必需槽位兼容）通过 |
-| **待实机与企业联调验收** | ① 跨宿主（含独立 DSH 宿主）`D-05` 旧版 `dsh-mail` 胶囊冲突实机收口；② `M0-B` 宿主定时/推送/通知/`ctx.llm` 探针在锁定基线下的运行态复测（当前仅完成只读 ASAR 槽位校验：两份本机宿主包均 `ok: true, expectedSlotCount: 27, missingSlots: []`，可选槽位 `conversation.input.reference.icon` 仅较新宿主包命中）；③ 真实企业 IAM + Coremail M2 联调，以及桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收；④ 真实桌面宿主亮暗双主题、S5 对话卡片及 `F17`–`F20` 原生交互目视验收 | **待实机与企业联调** | 全部实机与企业联调项通过后，再依据 `CORP-DSH-ARCH-011 §3` 评估是否解除 `disabledExtensions` 默认禁用 |
+| **设计文档与 Stitch 基线** | Stitch `2902248921727723040`（`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03`、`F1`–`F30` 共 **35 个**画布节点，含全屏深色样板 `F16`、原生槽位深化 `F17`–`F20`、对话零跳转与高 ROI 融合 `F21`–`F27` 及「小原邮件WS」页内嵌入式伴读栏 `F28`–`F30`）与 `CORP-DSH-DESIGN-046`（V1.3.0）、`CORP-DSH-DESIGN-040`（V3.7.0）、`docs/design/README.md` 同步沉淀 | **已完成全量设计与终态文档同步** | 仓库文档检查与全量 `pnpm check` 通过 |
+| **代码实现：Wave 1–8 与 `F1`–`F30` + `Q6`** | `@heluo/forge-plugin-mail` 已在 `origin/alpha`（`.dsh-version = 0.4.0-rc.2`）完成 `F1`–`F30`（SQLite `v13` / 33 张 `STRICT` 表 + 26 条索引、含 `actionCards` 待办卡、`officeKit` 高保真预览、`小原邮件WS` 与页内原生嵌入式伴读栏）及 `Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议、`040D-Q2` 默认不限总缓存配额、`040G-Q2/Q7` 企业预设守卫、macOS `officeKit` 活探针（`5/5`）、隔离 `0.4.0-rc.2 --profile web` 浏览器活验与 4 项活体缺陷修复（详见[验证记录](verification/forge-plugin-mail.md)） | **已完成离线实现、构建、单测与隔离活验** | `forge-plugin-mail` `319/319`、`coremail-*` `44/44`、锁定 `0.4.0-rc.2` M0-B/FTS5/ASAR `27/27 + 1/1` / `liveSchedule 6/6`、`run-bundle-install-rehearsal.mjs` `80/80` 与全仓 `pnpm check` 通过 |
+| **待实机与企业联调验收** | ① 跨宿主（含独立 DSH 宿主）`D-05` 旧版 `dsh-mail` 胶囊冲突实机收口；② 真实企业 IAM + Coremail XT5 M2 联调，以及桌面端流式下载/原生文件动作与上传代理重建 `.app`/`.exe` 与企业实机验收；③ Windows 与银河麒麟真实桌面端 `ctx.officeKit.convert()` 探针；④ 真实桌面宿主亮暗双主题、S5 对话卡片、`F17`–`F30` 原生交互及跨插件 `dsh-resource://mail/*` 消费目视验收 | **待实机与企业联调** | 全部实机与企业联调项通过后，再依据 `CORP-DSH-ARCH-011 §3` 另开独立 PR 解除 `disabledExtensions` 默认禁用 |

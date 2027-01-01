@@ -95,6 +95,7 @@ export function evaluatePolicy({
   nowMs,
   scope = 'static',
   enabledPackagesByProfile,
+  baselineEnabledPackagesByProfile,
   allowInitialBaseline = false,
 }) {
   const deadlineMs = parseRfc3339WithTz(config.deadline, 'config.deadline');
@@ -152,9 +153,21 @@ export function evaluatePolicy({
       const prevTotal = baseline.profiles?.[profile]?.staticTotalTokens ?? 0;
       const currTotal = current.profiles?.[profile]?.staticTotalTokens ?? 0;
       const enabledSet = enabledPackagesByProfile?.[profile] ?? new Set();
+      const prevEnabledSet = baselineEnabledPackagesByProfile?.[profile];
       let allowedDelta = 0;
       for (const pkg of legitimateAddedPkgs) {
         if (enabledSet.has(pkg)) allowedDelta += currTools[pkg].totalTokens;
+      }
+      if (prevEnabledSet) {
+        for (const pkg of enabledSet) {
+          if (prevEnabledSet.has(pkg)) continue;
+          if (Object.hasOwn(prevTools, pkg)) {
+            allowedDelta += Math.min(prevTools[pkg].totalTokens ?? 0, currTools[pkg]?.totalTokens ?? 0);
+          }
+          if (Object.hasOwn(prevSkills, pkg) && prevSkills[pkg]?.sourceType === 'repoStatic') {
+            allowedDelta += Math.min(prevSkills[pkg].totalTokens ?? 0, currSkills[pkg]?.totalTokens ?? 0);
+          }
+        }
       }
       if (currTotal - prevTotal > allowedDelta) {
         policyViolations.push(

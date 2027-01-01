@@ -542,3 +542,173 @@ test('CODEOWNERS explicitly protects both resident-context budget and baseline f
   assert.match(codeowners, /^\/config\/resident-context-\*\.json\s+@/mu);
   assert.match(codeowners, /^\/config\/resident-context\.baseline\.json\s+@/mu);
 });
+
+test('evaluatePolicy supports promoting already-baselined disabled packages across deploy/build.json with strict ratchets and ceilings', () => {
+  const cfg = baseEnforcedConfig({
+    profiles: {
+      office: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
+      dev: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
+    },
+    packageBudgets: { 'pkg-a': 400, 'pkg-b': 400 },
+  });
+  const baseline = {
+    pendingMigrationPackages: [],
+    toolPackages: {
+      'pkg-a': { totalTokens: 100, items: [] },
+      'pkg-b': { totalTokens: 200, items: [] },
+    },
+    skillBundles: {
+      'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+      'pkg-b': { sourceType: 'repoStatic', totalTokens: 80, items: [] },
+    },
+    profiles: {
+      office: { toolsTokens: 100, repoStaticSkillsTokens: 30, staticTotalTokens: 130 },
+      dev: { toolsTokens: 100, repoStaticSkillsTokens: 30, staticTotalTokens: 130 },
+    },
+  };
+  const baselineEnabledPackagesByProfile = {
+    office: new Set(['pkg-a']),
+    dev: new Set(['pkg-a']),
+  };
+
+  // Positive: promote pkg-b (tools 200 + repoStatic skill shrunk 80 -> 60) into office & dev
+  const okRes = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 60, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+        dev: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-b']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(okRes.exitCode, 0, okRes.policyViolations.join('; '));
+
+  // Negative 1: promoting pkg-b while inflating its tool tokens fails ratchet and profile delta
+  const inflateRes = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 220, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 60, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 320, repoStaticSkillsTokens: 90, staticTotalTokens: 410 },
+        dev: { toolsTokens: 320, repoStaticSkillsTokens: 90, staticTotalTokens: 410 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-b']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(inflateRes.exitCode, 1);
+  assert.ok(inflateRes.policyViolations.some((v) => v.includes('toolPackages.pkg-b: regression +20')));
+  assert.ok(inflateRes.policyViolations.some((v) => v.includes('profiles.office.staticTotalTokens')));
+
+  // Negative 2: promoting a dev-only disabled package must not allow office profile growth
+  const crossRes = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 60, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+        dev: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(crossRes.exitCode, 1);
+  assert.ok(crossRes.policyViolations.some((v) => v.includes('profiles.office.staticTotalTokens: delta +260 exceeds allowedDelta +0')));
+
+  // Negative 3: promoting pkg-b whose repoStatic skill pushes profile over repoStaticSkillsMaxTokens fails
+  const ceilingRes = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 80, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 300, repoStaticSkillsTokens: 110, staticTotalTokens: 410 },
+        dev: { toolsTokens: 300, repoStaticSkillsTokens: 110, staticTotalTokens: 410 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-b']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(ceilingRes.exitCode, 1);
+  assert.ok(ceilingRes.policyViolations.some((v) => v.includes('profiles.office.repoStaticSkillsTokens: 110 exceeds 100')));
+
+  // Negative 4: enabling a brand-new unbaselined package still receives allowedDelta +0
+  const unbaselinedRes = evaluatePolicy({
+    config: cfg,
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+        'pkg-new': { totalTokens: 50, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 80, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 150, repoStaticSkillsTokens: 30, staticTotalTokens: 180 },
+        dev: { toolsTokens: 100, repoStaticSkillsTokens: 30, staticTotalTokens: 130 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-new']),
+      dev: new Set(['pkg-a']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(unbaselinedRes.exitCode, 1);
+  assert.ok(unbaselinedRes.policyViolations.some((v) => v.includes('profiles.office.staticTotalTokens: delta +50 exceeds allowedDelta +0')));
+});

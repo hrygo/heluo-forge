@@ -7,9 +7,11 @@ import test from 'node:test';
 
 import {
   createAttachmentStore,
+  DEFAULT_ACCOUNT_QUOTA_BYTES,
   hasLowPriorityQuotaHeadroom,
   isAttachmentDownloadAdmitted,
   isDangerousAttachmentFileName,
+  MAX_SINGLE_ATTACHMENT_CACHE_BYTES,
   writeWindowsMotw,
 } from '../../src/domain/attachment-store.mjs';
 import { addDraftAttachment } from '../../src/domain/draft-attachments.mjs';
@@ -935,6 +937,46 @@ test('attachment-store regression: long Chinese filename UTF-8 bound, immediate 
     assert.deepEqual({ ...rowFinal }, { status: 'ready', error_code: null });
   } finally {
     releaseDownload?.();
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('040D-Q2: default attachment cache quota is unlimited (0) while keeping 2 GB single-file limit and explicit LRU support', async () => {
+  assert.equal(DEFAULT_ACCOUNT_QUOTA_BYTES, 0);
+  assert.equal(MAX_SINGLE_ATTACHMENT_CACHE_BYTES, 2 * 1024 * 1024 * 1024);
+
+  const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-unlim-'));
+  const db = openMailDatabase(':memory:');
+  const transport = createFakeTransport();
+  const store = createAttachmentStore({
+    db,
+    getTransport: () => transport,
+    isIamActive: () => true,
+    rootDir,
+    maxConcurrency: 2,
+  });
+  try {
+    seedAccount(db, 'acc_unlim');
+    const atts = Array.from({ length: 4 }, (_, i) => ({
+      id: `u_${i}`,
+      fileName: `doc_${i}.bin`,
+      mimeType: 'application/octet-stream',
+      byteSize: 16,
+      kind: 'attachment',
+      isInline: false,
+    }));
+    seedMsg(db, { accountId: 'acc_unlim', messageId: 'm_unlim', seq: 1, serverMid: 'sm_unlim', attachments: atts });
+    for (const att of atts) {
+      transport.seedAttachmentBytes('acc_unlim', 'sm_unlim', att.id, { buffer: Buffer.alloc(16, 67), contentType: 'application/octet-stream' });
+      await store.prepareAttachment({ accountId: 'acc_unlim', messageId: 'm_unlim', attachmentId: att.id, wait: true });
+    }
+    const stats = store.getAccountCacheStats('acc_unlim');
+    assert.equal(stats.quotaBytes, 0);
+    assert.equal(stats.readyCount, 4);
+    assert.equal(stats.usedBytes, 64);
+  } finally {
     store.dispose();
     closeMailDatabase(db);
     rmSync(rootDir, { recursive: true, force: true });

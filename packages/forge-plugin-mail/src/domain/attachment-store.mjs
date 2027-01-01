@@ -12,8 +12,9 @@
  *   blocks install, startup, sync, or reading (`AGENTS.md §4` P12).
  * - User clicks elevate queued items to `high` priority and lift the silent threshold
  *   up to `MAX_SINGLE_ATTACHMENT_CACHE_BYTES` (2 GB), deduplicating in-flight downloads.
- * - Per-account LRU quota (default 2 GB) strictly protects active read leases and
- *   attachments referenced by active drafts or non-terminal send jobs.
+ * - Per-account LRU quota (default `0` = unlimited total cache; explicit positive
+ *   `quotaBytes` enables automatic LRU eviction) strictly protects active read
+ *   leases and attachments referenced by active drafts or non-terminal send jobs.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { MailError } from '../transport/error-map.mjs';
 import { inferAttachmentMime, looksLikeActiveMarkup, sniffBinaryMime } from './attachment-preview.mjs';
 import { getSettings } from './settings.mjs';
 
-export const DEFAULT_ACCOUNT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024;
+export const DEFAULT_ACCOUNT_QUOTA_BYTES = 0;
 export const DEFAULT_AUTO_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 export const MAX_SINGLE_ATTACHMENT_CACHE_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENCY = 2;

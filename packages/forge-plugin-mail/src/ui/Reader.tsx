@@ -929,8 +929,9 @@ export function Reader({
         const previewInfo = classifyAttachmentPreview(att);
         const isReady = att.cache?.status === 'ready';
         const isRemoteDeletedAtt = att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND';
+        const isFailedUnready = att.cache?.status === 'failed' && !isReady && !isRemoteDeletedAtt;
         const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
-        return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && previewInfo.previewable;
+        return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && !isFailedUnready && previewInfo.previewable;
       }) ?? null
     : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
@@ -1806,10 +1807,11 @@ export function Reader({
                   const isReady = cacheStatus === 'ready';
                   const isFailed = cacheStatus === 'failed';
                   const isRemoteDeletedAtt = isFailed && cache?.errorCode === 'NOT_FOUND';
+                  const isFailedUnready = isFailed && !isReady && !isRemoteDeletedAtt;
                   const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
                   const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
                   const canAct = (isReady || supportsAttachmentDownload) && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
-                  const canPreview = canAct && previewInfo.previewable;
+                  const canPreview = canAct && !isFailedUnready && previewInfo.previewable;
                   const isBusy = downloadingAttId === att.id;
                   const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0
                     ? Math.min(99, Math.max(0, Math.round((cache.receivedBytes / cache.totalBytes) * 100)))
@@ -1861,7 +1863,13 @@ export function Reader({
                         <span
                           className="fmail-badge fmail-attachment-status"
                           data-tone="danger"
-                          title={cache?.errorCode === 'INVALID_INPUT' ? '文件超出单文件大小上限或受安全策略限制' : '下载暂未成功，请点击重试'}
+                          title={
+                            cache?.errorCode === 'INVALID_INPUT'
+                              ? '文件超出单文件大小上限或受安全策略限制'
+                              : cache?.errorCode === 'SESSION_EXPIRED'
+                                ? '邮箱会话已过期，重新验证后可重试下载'
+                                : '下载暂未成功，请点击重试'
+                          }
                         >
                           下载失败
                         </span>
@@ -1915,7 +1923,7 @@ export function Reader({
                           <span>预览</span>
                         </button>
                       ) : null}
-                      {canAct && !isDownloadingLocal && nativeAvailable ? (
+                      {canAct && !isDownloadingLocal && !isFailedUnready && nativeAvailable ? (
                         <>
                           <button
                             type="button"
@@ -1979,7 +1987,7 @@ export function Reader({
                           </button>
                         </>
                       ) : null}
-                      {canAct && !isDownloadingLocal ? (
+                      {canAct && !isDownloadingLocal && !isFailedUnready ? (
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"

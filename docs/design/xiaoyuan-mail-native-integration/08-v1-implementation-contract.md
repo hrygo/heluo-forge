@@ -13,7 +13,7 @@
 | 负责 | 小原 Work 桌面壳组 / 邮件插件实施组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite v9）、本机受控附件缓存与原生文件动作、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与主进程 `stream-download` / `file-action` / `kind: 'trs-preflight'` / `kind: 'upload'` 代理（已退役 `kind: 'binary'`）及 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
@@ -29,7 +29,7 @@
 Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
 1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；不提供账号切换入口，邮箱身份与当前 IAM 主体强绑定；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
-2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文区分双模式沙箱：`clean` 邮件启用安全富媒体模式（`SANDBOX_CSP_RICH`、`sandbox="allow-popups allow-popups-to-escape-sandbox"`，严禁 `allow-scripts`/`allow-same-origin`，外部图片默认拦截并支持按需或按信任发件人经受控代理加载，支持安全 `http:`/`https:`/`mailto:` 链接），`spam`/`unknown` 邮件保持 `strict` 冻结隔离（`sandbox=""`、`img-src 'none'`、零可点链接、Host 侧读路径兜底重清洗）；经桌面壳主进程 `stream-download` 与 `mail_attachment_cache` 提供本机受控附件缓存（单文件与单账号 LRU 配额上限 `2 GB`，默认静默缓存 `<= 50 MB` 非 TRS 附件，支持 `<= 100 MB` 光栅图/PDF 与 `<= 2 MB` 文本端内预览）及受控系统原生文件动作（`open` / `reveal` / `save-as`）。
+2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文区分双模式沙箱：`clean` 邮件启用安全富媒体模式（`SANDBOX_CSP_RICH`、`sandbox="allow-popups allow-popups-to-escape-sandbox"`，严禁 `allow-scripts`/`allow-same-origin`，外部图片默认拦截并支持按需或按信任发件人经受控代理加载，支持安全 `http:`/`https:`/`mailto:` 链接），`spam`/`unknown` 邮件保持 `strict` 冻结隔离（`sandbox=""`、`img-src 'none'`、零可点链接、Host 侧读路径兜底重清洗）；经桌面壳主进程 `stream-download` 与 `mail_attachment_cache` 提供本机受控附件缓存（单文件保护上限 `2 GB`，单账号总缓存默认不限配额 `quotaBytes = 0` 并支持显式正数配额触发 LRU 自动淘汰，默认静默缓存 `<= 50 MB` 非 TRS 附件，支持 `<= 100 MB` 光栅图/PDF 与 `<= 2 MB` 文本端内预览）及受控系统原生文件动作（`open` / `reveal` / `save-as`）。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
 4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
 5. 可配置延迟窗口（默认 `4500ms`）内的本地取消、到期单次投递、投递前实时复核、已知失败与 `sent_unknown` 保守结果；未知结果仅做有界只读核对，绝不自动重投。
