@@ -4,6 +4,7 @@ import { IconBriefing, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
 interface BriefingAction {
@@ -199,6 +200,7 @@ export interface BriefingDrawerProps {
 
 export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose, onOpenMessage, onOpenWaiting, onPlanChanged }: BriefingDrawerProps) {
   const [drawerMode, setDrawerMode] = React.useState<'briefing' | 'plan'>(initialMode);
+  const modeTabIndicator = useSegmentedIndicator<HTMLDivElement>(drawerMode);
   const prevOpenRef = React.useRef(false);
   const [sinceHours, setSinceHours] = React.useState(24);
   const [history, setHistory] = React.useState<BriefingHistoryItem[]>([]);
@@ -599,7 +601,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
           </div>
 
           <div className="fmail-batch-actions">
-            <div className="fmail-workspace-tabs" role="tablist" aria-label="抽屉主视图" data-testid="fmail-briefing-mode-tabs">
+            <div ref={modeTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="抽屉主视图" data-testid="fmail-briefing-mode-tabs">
+              {modeTabIndicator.indicator}
               <button
                 type="button"
                 role="tab"

@@ -38,6 +38,7 @@ import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useModalFocus } from './use-modal-focus.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import {
   authCopyFor,
   resolveMailAccess,
@@ -363,6 +364,7 @@ export function App({
   const [reconcileDrawerOpen, setReconcileDrawerOpen] = React.useState(false);
   const [linkedDialogRequest, setLinkedDialogRequest] = React.useState<{ messageId: string; nonce: number } | null>(null);
   const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
+  const workspaceTabIndicator = useSegmentedIndicator<HTMLElement>(activeTab);
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
   const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React.useState<'knowledge' | 'rules' | 'templates' | undefined>(undefined);
@@ -2508,7 +2510,8 @@ export function App({
             <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
           </div>
           {canBrowseLocal ? (
-            <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
+            <nav ref={workspaceTabIndicator.containerRef} className="fmail-workspace-tabs" aria-label="工作台视图切换">
+              {workspaceTabIndicator.indicator}
               {([
                 ['mail', '收发箱', IconInbox, 0],
                 ['today', '今日聚焦', IconSunFocus, todayAlertCount],

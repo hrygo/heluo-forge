@@ -353,4 +353,29 @@ test('UI craftsmanship convergence: exhaustive WCAG AA >= 4.5:1 foreground contr
     assert.ok(tokensCss.includes(`${rootCls} strong`), `tokens.css must reset ${rootCls} strong font-weight to 500`);
     assert.ok(tokensCss.includes(`${rootCls} th`), `tokens.css must reset ${rootCls} th font-weight to 500`);
   }
+
+  // 5. Dual-theme frosted glass edge, subtle 2.5D tactile tokens, containing-block safety, and sliding segmented motion
+  const darkIdx = tokensCss.indexOf('body[data-ds-dark-theme]');
+  assert.ok(darkIdx > 0, 'tokens.css must define body[data-ds-dark-theme] override for glass/rim/bevel tokens');
+  const lightTokens = tokensCss.slice(0, darkIdx);
+  const darkTokens = tokensCss.slice(darkIdx);
+  assert.match(lightTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary-foreground/u, 'Light --fmail-elevated-rim must derive bright highlight from label-primary-foreground');
+  assert.match(darkTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary\b/u, 'Dark --fmail-elevated-rim must derive bright highlight from label-primary');
+  for (const tok of ['--fmail-glass-surface', '--fmail-bevel-btn', '--fmail-bevel-primary', '--fmail-bevel-card', '--fmail-bevel-chip', '--fmail-bevel-kbd', '--fmail-inset-well']) {
+    assert.ok(lightTokens.includes(`${tok}:`), `tokens.css Light base must declare ${tok}`);
+    assert.ok(darkTokens.includes(`${tok}:`), `tokens.css Dark override must declare ${tok}`);
+  }
+  const clientJs = readFileSync(join(PKG_ROOT, 'lib/client.js'), 'utf8');
+  assert.ok(clientJs.includes('-webkit-backdrop-filter: blur(20px) saturate(145%)'), 'bundled client CSS must pair -webkit-backdrop-filter for leaf frosted-glass surfaces');
+  const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
+  const composeCss = readFileSync(join(CSS_DIR, 'compose.css'), 'utf8');
+  const workbenchCss = readFileSync(join(CSS_DIR, 'workbench.css'), 'utf8');
+  // Fixed-containing-block safety: ancestors hosting position:fixed descendants must not carry backdrop-filter.
+  assert.doesNotMatch(layoutCss, /\.fmail-root\s*\{[^}]*backdrop-filter/u, '.fmail-root must not carry backdrop-filter');
+  assert.doesNotMatch(composeCss, /\.fmail-compose-panel\s*\{[^}]*backdrop-filter/u, '.fmail-compose-panel must not carry backdrop-filter');
+  assert.doesNotMatch(workbenchCss, /\.fmail-wb-drawer\s*\{[^}]*backdrop-filter/u, '.fmail-wb-drawer must not carry backdrop-filter');
+  assert.doesNotMatch(layoutCss, /\.fmail-embedded-chat-session-menu\s*\{[^}]*corner-shape:\s*round/u, 'R12 session menu must preserve host superellipse curvature');
+  assert.ok(workbenchCss.includes('.fmail-seg-indicator'), 'workbench.css must style progressive sliding segmented indicator');
+  assert.ok(layoutCss.includes('.fmail-settings-tabs .fmail-seg-indicator'), 'layout.css must style settings sliding segmented indicator');
+  assert.ok(readdirSync(uiDir).includes('use-segmented-indicator.tsx'), 'use-segmented-indicator.tsx must exist');
 });

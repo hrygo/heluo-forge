@@ -214,6 +214,7 @@
   font-size: 11px;
   line-height: 16px;
   white-space: nowrap;
+  box-shadow: var(--fmail-bevel-kbd);
 }
 
 .fmail-root .fmail-drafts-skeleton {
@@ -257,7 +258,8 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--fmail-radius-sm);
   background: var(--fmail-surface);
-  transition: border-color 100ms var(--fmail-ease), background-color 100ms var(--fmail-ease);
+  box-shadow: var(--fmail-bevel-card);
+  transition: border-color 100ms var(--fmail-ease), background-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
 }
 
 @media (hover: hover) {
@@ -422,7 +424,8 @@
   padding: 4px;
   border: 0;
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   color: var(--dsw-alias-label-primary);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   font: var(--dsw-font-xs-13);

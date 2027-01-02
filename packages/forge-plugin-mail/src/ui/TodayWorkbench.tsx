@@ -12,6 +12,7 @@ import {
 } from './icons.tsx';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useInlineConfirm } from './use-inline-confirm.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import type { MailCommitmentItem, MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoSubstep {
@@ -225,6 +226,7 @@ export function TodayWorkbench({
   onHandoffToChat,
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
+  const subTabIndicator = useSegmentedIndicator<HTMLDivElement>(subTab);
   const [storeSnap, setStoreSnap] = React.useState(() => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null));
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -1237,7 +1239,8 @@ export function TodayWorkbench({
             </div>
           </div>
           <div className="fmail-page-header-actions">
-            <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
+            <div ref={subTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
+              {subTabIndicator.indicator}
               {([
                 ['today', data ? `今天 ${todayTodos.length + (data.focusMessages?.length ?? 0) + urgentCommitments.length + pendingConfirmations.length}` : '今天'],
                 ['waiting', data ? `等待中 ${waitingTodos.length + allCommitments.length}` : '等待中'],

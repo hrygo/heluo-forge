@@ -5,6 +5,7 @@ import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
 import { TemplatesPanel } from './TemplatesPanel.tsx';
 import { decodeHtmlEntities } from './text-utils.ts';
 import { useInlineConfirm } from './use-inline-confirm.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import type { MailDetail, MailSharedStore } from './types.ts';
 
 interface KnowledgeRevision {
@@ -291,6 +292,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
     t === 'rules' ? 'rules' : t === 'templates' ? 'templates' : 'cards'
   );
   const [subTab, setSubTab] = React.useState<'cards' | 'rules' | 'templates'>(() => mapSubTab(initialSubTab));
+  const subTabIndicator = useSegmentedIndicator<HTMLDivElement>(subTab);
   const [cards, setCards] = React.useState<KnowledgeCard[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [statusFilter, setStatusFilter] = React.useState<'active' | 'all' | KnowledgeCard['status']>('active');
@@ -314,6 +316,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
   const busyRef = React.useRef(false);
   const [errorText, setErrorText] = React.useState('');
   const [detailDrawer, setDetailDrawer] = React.useState<'none' | 'provenance' | 'history'>('none');
+  const drawerTabIndicator = useSegmentedIndicator<HTMLDivElement>(detailDrawer);
   const [provenanceState, setProvenanceState] = React.useState<{
     messageId: string;
     loading: boolean;
@@ -743,7 +746,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
             </div>
           </div>
           <div className="fmail-page-header-actions">
-            <div className="fmail-workspace-tabs" role="tablist" aria-label="知识与规则切换">
+            <div ref={subTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="知识与规则切换">
+              {subTabIndicator.indicator}
               <button
                 type="button"
                 role="tab"
@@ -1183,7 +1187,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
               {selectedCard && detailDrawer !== 'none' ? (
                 <aside className="fmail-kb-side-drawer" aria-label={detailDrawer === 'history' ? '版本对比' : '原信溯源'}>
                   <div className="fmail-wb-card-head">
-                    <div className="fmail-workspace-tabs" role="tablist" aria-label="详情抽屉切换">
+                    <div ref={drawerTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="详情抽屉切换">
+                      {drawerTabIndicator.indicator}
                       <button
                         type="button"
                         role="tab"

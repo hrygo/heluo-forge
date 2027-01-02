@@ -1663,7 +1663,9 @@ export function Reader({
                 aria-expanded={attachmentsExpanded}
                 onClick={() => setAttachmentsExpanded((prev) => !prev)}
               >
-                {attachmentsExpanded ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+                <span className="fmail-attachments-chevron" aria-hidden="true">
+                  <IconChevronDown size={13} />
+                </span>
                 <IconPaperclip size={13} />
                 <span className="fmail-attachments-title">
                   {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}

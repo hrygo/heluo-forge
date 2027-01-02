@@ -107,12 +107,14 @@
 
 ### 3.3 `--fui-*` 公共层、`--fmail-*` 扩展派生 Token 与平台安全区
 
-- **`--fui-*` 语义层（`packages/forge-ui/src/tokens.css`）**：消费 `--fui-surface-{base,recessed,subtle,card,hover,active,elevated,skeleton}`、`--fui-ink-{primary,secondary,tertiary,muted,on-primary}`、`--fui-ink/tint/border-{accent,success,warn,danger}`（混入 `--dsw-alias-label-primary` 以保障 Light/Dark 下均达到 WCAG AA `>= 4.5:1`）、`--fui-hairline`（高 DPI `0.5px`，`max-resolution: 1.5dppx` 回退 `1px`）及 `--fui-z-*` 层级表。
+- **`--fui-*` 语义层（`packages/forge-ui/src/tokens.css`）**：消费 `--fui-surface-{base,recessed,subtle,card,hover,active,elevated,glass,skeleton}`、`--fui-ink-{primary,secondary,tertiary,muted,on-primary}`、`--fui-ink/tint/border-{accent,success,warn,danger}`（混入 `--dsw-alias-label-primary` 以保障 Light/Dark 下均达到 WCAG AA `>= 4.5:1`）、`--fui-elevated-rim`（双主题毛玻璃亮白折射顶边）、`--fui-bevel-{control,primary,card,kbd}`、`--fui-inset-well`、`--fui-hairline`（高 DPI `0.5px`，`max-resolution: 1.5dppx` 回退 `1px`）及 `--fui-z-*` 层级表。
 - **新增公共语义扩展 Token（`--fmail-*`，源码 CSS 统一经 `var(--dsw-*)` + `color-mix()` 派生）**：
 
 | Token | CSS 派生定义 | 用途与对应画面 |
 | --- | --- | --- |
-| `--fmail-overlay` | `var(--dsw-alias-bg-layer-2)` | 浮层、侧滑抽屉、`QuickOverlay` 背景（防灰白倒置） |
+| `--fmail-overlay` | `var(--dsw-alias-bg-layer-2)` | 浮层、侧滑抽屉背景（防灰白倒置） |
+| `--fmail-glass-surface` / `--fmail-elevated-rim` | Light `80%` / Dark `76%` 半透明 `bg-layer-2` + 双主题亮白顶边内高光 | 叶级浮层菜单、筛选气泡、速览浮窗、多选浮岛与 Toast 的毛玻璃透景材质与折射高光边（`backdrop-filter: blur(20px) saturate(145%)`） |
+| `--fmail-bevel-{btn,primary,accent,card,chip,kbd}` / `--fmail-inset-well` | 双主题微 2.5D 顶边高光棱/底棱厚度 + 输入槽/分段轨道微内凹 | 按钮、胶囊、键帽、卡片与附件芯片的微凸触感 vs 输入框与分段滑轨微内凹层次 |
 | `--fmail-priority-p0` | `var(--dsw-alias-state-error-primary)` | `3px` 紧急语义边条与紧急边框（`F1`/`F9`） |
 | `--fmail-priority-p1` | `var(--dsw-alias-state-warn-primary)` | `3px` 重要语义边条与提示边框（`F1`/`F9`） |
 | `--fmail-priority-p2` | `transparent` | 普通邮件无左侧彩条，保持列表低噪（`F1`/`F9`） |

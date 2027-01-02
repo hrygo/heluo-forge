@@ -10,6 +10,7 @@
   --fui-surface-hover: var(--dsw-alias-interactive-bg-hover);
   --fui-surface-active: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
   --fui-surface-elevated: var(--dsw-alias-bg-layer-2);
+  --fui-surface-glass: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 80%, transparent);
   --fui-surface-skeleton: var(--dsw-alias-bg-skeleton);
 
   --fui-border-subtle: var(--dsw-alias-border-l2);
@@ -66,7 +67,19 @@
   --fui-elevation-panel: var(--dsw-elevation-panel);
   --fui-elevation-prominent: var(--dsw-elevation-prominent);
   --fui-elevation-soft: var(--dsw-elevation-soft);
-  --fui-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  --fui-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 76%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 46%, transparent);
+  --fui-bevel-control: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 68%, transparent),
+    0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent);
+  --fui-bevel-primary: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 22%, transparent),
+    0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
+  --fui-bevel-card: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 64%, transparent),
+    0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 14%, transparent);
+  --fui-bevel-kbd: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 75%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--dsw-alias-border-l3) 75%, transparent),
+    0 1px 1px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 16%, transparent);
+  --fui-inset-well: inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent),
+    0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 65%, transparent);
   interpolate-size: allow-keywords;
 
   --fui-radius-xs: var(--dsw-radius-xs);
@@ -109,6 +122,24 @@
   --fui-font-caption-strong: var(--dsw-font-xxxs-strong-11, 500 11px/14px sans-serif);
   --fui-font-mono: var(--ds-font-family-code);
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+}
+
+body[data-ds-dark-theme] .fui-scope,
+body[data-ds-dark-theme] [data-fui-scope] {
+  --fui-surface-glass: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 76%, transparent);
+  --fui-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  --fui-bevel-control: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent),
+    0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
+  --fui-bevel-primary: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 14%, transparent),
+    0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 56%, transparent);
+  --fui-bevel-card: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent),
+    0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 36%, transparent);
+  --fui-bevel-kbd: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--dsw-alias-bg-mask-1) 60%, transparent),
+    0 1px 1px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
+  --fui-inset-well: inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 48%, transparent),
+    0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
 }
 
 @keyframes fui-fade-in {

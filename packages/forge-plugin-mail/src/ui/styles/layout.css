@@ -66,7 +66,8 @@ body:has(.fiam-banner) .fmail-root {
   border-radius: 999px;
   corner-shape: round;
   border: 0;
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   color: var(--fmail-text);
   font: var(--fmail-font-meta-strong);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
@@ -151,6 +152,7 @@ body:has(.fiam-banner) .fmail-root {
   font-family: var(--ds-font-family-code);
   font-size: 11px;
   line-height: 1;
+  box-shadow: var(--fmail-bevel-kbd);
 }
 
 [data-host-platform="win32"] .fmail-topbar,
@@ -333,7 +335,13 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   font: var(--fmail-font-meta);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+  box-shadow: var(--fmail-bevel-btn);
+  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-root .fmail-filter-trigger:active:not(:disabled) {
+  transform: scale(0.98);
+  box-shadow: none;
 }
 
 .fmail-root .fmail-filter-pill:active:not(:disabled) {
@@ -385,7 +393,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   padding: 12px 14px;
   border: 0;
   border-radius: var(--fmail-radius-lg);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
   display: flex;
   flex-direction: column;
@@ -449,6 +458,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-sm);
   background: var(--fmail-surface-recessed);
   border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  box-shadow: var(--fmail-inset-well);
 }
 
 .fmail-root .fmail-filter-state-grid {
@@ -610,6 +620,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   font-family: var(--fmail-font-mono);
   font-size: 11px;
   line-height: 1;
+  box-shadow: var(--fmail-bevel-kbd);
 }
 
 .fmail-root .fmail-list-count-meta {
@@ -876,6 +887,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-lg);
   background: var(--fmail-surface-subtle);
   border: var(--fmail-hairline) solid var(--fmail-border);
+  box-shadow: var(--fmail-bevel-card);
   cursor: default;
   user-select: text;
 }
@@ -1207,6 +1219,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 }
 
 .fmail-settings-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1214,10 +1227,34 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-lg);
   border: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface-recessed);
+  box-shadow: var(--fmail-inset-well);
   overflow-x: auto;
 }
 
+.fmail-settings-tabs .fmail-seg-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: var(--fmail-seg-w, 0px);
+  transform: translate3d(var(--fmail-seg-x, 0px), 0, 0);
+  border-radius: var(--fmail-radius-md);
+  background: var(--fmail-surface);
+  box-shadow: var(--dsw-elevation-soft), var(--fmail-bevel-btn);
+  pointer-events: none;
+  opacity: 0;
+  transition: transform var(--fmail-dur-base) var(--fmail-ease-enter),
+    width var(--fmail-dur-base) var(--fmail-ease-enter),
+    opacity var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-settings-tabs[data-has-indicator="true"] .fmail-seg-indicator {
+  opacity: 1;
+}
+
 .fmail-settings-tab {
+  position: relative;
+  z-index: 1;
   flex: 1 1 0;
   display: inline-flex;
   align-items: center;
@@ -1243,12 +1280,20 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
     background: var(--fmail-hover);
     color: var(--fmail-text);
   }
+  .fmail-settings-tabs[data-has-indicator="true"] .fmail-settings-tab[data-active="true"]:hover {
+    background: transparent;
+  }
 }
 
 .fmail-settings-tab[data-active="true"] {
   background: var(--fmail-surface);
   color: var(--fmail-text);
   box-shadow: var(--fmail-shadow-sm);
+}
+
+.fmail-settings-tabs[data-has-indicator="true"] .fmail-settings-tab[data-active="true"] {
+  background: transparent;
+  box-shadow: none;
 }
 
 .fmail-settings-tab-count {
@@ -1340,7 +1385,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   padding: 10px 14px;
   border-radius: var(--fmail-radius-lg);
   border: 0;
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
 }
 
@@ -1365,6 +1411,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border: var(--fmail-hairline) solid var(--fmail-card-border);
   border-radius: var(--fmail-radius-xl);
   background: var(--dsw-alias-settings-card-fill);
+  box-shadow: var(--fmail-bevel-card);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -1518,6 +1565,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-sm);
   border: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface-recessed);
+  box-shadow: var(--fmail-inset-well);
 }
 
 .fmail-preset-btn {
@@ -1687,10 +1735,12 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-sm);
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface);
+  background-image: var(--fmail-btn-sheen);
   color: var(--fmail-text);
   font: var(--fmail-font-ui-strong);
   white-space: nowrap;
   cursor: pointer;
+  box-shadow: var(--fmail-bevel-btn);
   transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease),
     box-shadow 100ms var(--fmail-ease), transform 80ms var(--fmail-ease);
 }
@@ -1719,12 +1769,15 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-btn:active:not(:disabled) {
   transform: translateY(0.5px) scale(0.985);
+  box-shadow: none;
 }
 
 .fmail-btn[data-variant="primary"] {
   background: var(--fmail-button-primary);
+  background-image: none;
   color: var(--fmail-accent-text);
   border-color: var(--fmail-button-primary);
+  box-shadow: var(--fmail-bevel-primary);
 }
 
 @media (hover: hover) {
@@ -1736,8 +1789,10 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-btn[data-variant="accent"] {
   background: var(--fmail-accent-bg);
+  background-image: none;
   color: var(--fmail-accent-fg);
   border-color: var(--fmail-accent-border);
+  box-shadow: var(--fmail-bevel-accent);
 }
 
 @media (hover: hover) {
@@ -1762,6 +1817,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 .fmail-btn-toolbar {
   border-color: transparent;
   background: transparent;
+  background-image: none;
+  box-shadow: none;
   color: var(--fmail-text-secondary);
   padding: 0 9px;
 }
@@ -1781,6 +1838,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-btn[data-variant="ghost"] {
   background: transparent;
+  background-image: none;
+  box-shadow: none;
   border-color: transparent;
   color: var(--fmail-text-muted);
 }
@@ -1794,6 +1853,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-btn:disabled {
   opacity: 0.48;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -1801,6 +1861,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   opacity: 1;
   background: var(--fmail-surface-subtle);
   border-color: var(--fmail-border);
+  box-shadow: none;
   color: var(--fmail-text-tertiary);
 }
 
@@ -1837,7 +1898,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   padding: 4px;
   border: 0;
   border-radius: var(--fmail-radius-md);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
@@ -1950,6 +2012,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   padding: 0 9px;
   height: 32px;
   gap: 7px;
+  box-shadow: var(--fmail-inset-well);
   transition: border-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
 }
 
@@ -2022,11 +2085,13 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   font: var(--fmail-font-meta);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+  box-shadow: var(--fmail-bevel-btn);
+  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
 .fmail-root .fmail-filter-pill:active:not(:disabled) {
   transform: scale(0.98);
+  box-shadow: none;
 }
 
 @media (hover: hover) {
@@ -2136,6 +2201,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   corner-shape: round;
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface);
+  background-image: var(--fmail-btn-sheen);
+  box-shadow: var(--fmail-bevel-btn);
   color: var(--fmail-text);
 }
 
@@ -2143,6 +2210,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   .fmail-topbar .fmail-topbar-ai-btn:hover:not(:disabled) {
     background: var(--fmail-ai-action-bg);
     border-color: var(--fmail-accent-border);
+    box-shadow: var(--fmail-bevel-accent);
     color: var(--fmail-accent-fg);
   }
 }
@@ -2150,6 +2218,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 .fmail-topbar .fmail-topbar-ai-btn[data-active="true"] {
   background: var(--fmail-accent-bg);
   border-color: var(--fmail-accent-border);
+  box-shadow: var(--fmail-bevel-accent);
   color: var(--fmail-accent-fg);
 }
 
@@ -2187,6 +2256,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   min-height: 0;
   background: var(--fmail-surface);
   border-left: var(--fmail-hairline) solid var(--fmail-border);
+  animation: fmail-drawer-in var(--fmail-dur-sheet) var(--fmail-ease-enter);
 }
 
 .fmail-embedded-chat-resizer {
@@ -2244,7 +2314,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: var(--fmail-radius-xl);
+  border-radius: 999px;
   corner-shape: round;
   font: var(--fmail-font-caption-strong);
   font-weight: 500;
@@ -2305,11 +2375,15 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   max-width: 280px;
   max-height: 260px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
+  border: 0;
   border-radius: var(--fmail-radius-md);
-  corner-shape: round;
-  background: var(--fmail-overlay);
-  box-shadow: var(--fmail-shadow);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
+  transform-origin: top left;
+  animation: fmail-popover-in-down var(--fmail-dur-fast) var(--fmail-ease-enter);
   z-index: var(--fui-z-drawer-popover, 520);
 }
 
@@ -2401,7 +2475,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-embedded-chat-resumed-pill {
   padding: 1px 6px;
-  border-radius: var(--fmail-radius-xl);
+  border-radius: 999px;
   corner-shape: round;
   font: var(--fmail-font-caption-strong);
   font-weight: 500;
@@ -2487,6 +2561,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   background: var(--fmail-surface-recessed);
   color: var(--fmail-text-muted);
   font: var(--fmail-font-caption);
+  box-shadow: var(--fmail-bevel-kbd);
 }
 
 .fmail-embedded-chat-starter-grid {
@@ -2506,9 +2581,19 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   border-radius: var(--fmail-radius-md);
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface-subtle);
+  box-shadow: var(--fmail-bevel-card);
   color: var(--fmail-text);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state),
+    border-color var(--fmail-dur-fast) var(--fmail-ease-state),
+    box-shadow var(--fmail-dur-fast) var(--fmail-ease-state),
+    transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-embedded-chat-starter-card:active:not(:disabled) {
+  transform: scale(0.985);
+  box-shadow: none;
 }
 
 .fmail-embedded-chat-starter-title {
@@ -2539,6 +2624,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   .fmail-embedded-chat-starter-card:hover {
     background: var(--fmail-accent-bg);
     border-color: var(--fmail-accent-border);
+    box-shadow: var(--fmail-bevel-accent);
+    transform: translateY(-0.5px);
   }
 }
 
