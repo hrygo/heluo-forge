@@ -367,6 +367,13 @@ test('teamflow banner shows real states, never raw install commands, and exposes
   assert.ok(restartButton);
   restartButton.props.onClick();
   assert.equal(restarts, 1);
+
+  const rawCss = read('client.js');
+  assert.match(
+    rawCss,
+    /\.heluo-engineering-teamflow-banner\{[^}]*top:auto;bottom:56px;right:16px;left:auto;transform:none;/,
+    'Teamflow 横幅不得占用 top:12px;left:50% 与 IAM 横幅或小原邮件顶栏重叠',
+  );
 });
 
 test('the section renders the status-driven teamflow card before the child slot with no command UI', () => {

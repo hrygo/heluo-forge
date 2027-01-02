@@ -15,6 +15,10 @@
   overflow: hidden;
 }
 
+body:has(.fiam-banner) .fmail-root {
+  padding-top: 56px;
+}
+
 .fmail-root *,
 .fmail-settings * {
   box-sizing: border-box;

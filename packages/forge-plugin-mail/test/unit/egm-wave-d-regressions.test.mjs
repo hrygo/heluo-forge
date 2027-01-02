@@ -560,3 +560,31 @@ test('Live-host regression: embeddedChatBridge.retainSession requests conversati
     { sid: 'sess_embedded_1', opts: { source: 'forgeMail', facets: { conversation: true } } },
   ]);
 });
+
+test('alpha-3 macOS live UI regressions: IAM banner clearance, attachment chip wrapping, and officeKit FitH PDF view', () => {
+  const layoutCss = readFileSync(resolve(PKG_ROOT, 'src/ui/styles/layout.css'), 'utf8');
+  assert.match(
+    layoutCss,
+    /body:has\(\.fiam-banner\)\s+\.fmail-root\s*\{\s*padding-top:\s*56px;\s*\}/,
+    'IAM 顶部悬浮横幅存在时必须为小原邮件顶栏预留空间，防止遮挡待办/知识/检索标签',
+  );
+
+  const listReaderCss = readFileSync(resolve(PKG_ROOT, 'src/ui/styles/list-reader.css'), 'utf8');
+  assert.match(
+    listReaderCss,
+    /\.fmail-root\s+\.fmail-attachment-chip\s*\{[^}]*flex-wrap:\s*wrap;/,
+    '窄三栏下附件芯片必须允许换行，防止操作按钮贴出卡片右缘',
+  );
+  assert.match(
+    listReaderCss,
+    /\.fmail-root\s+\.fmail-attachment-name\s*\{[^}]*min-width:\s*min\(140px,\s*100%\);/,
+    '附件文件名必须保留最小可读宽度，防止被压缩为单字',
+  );
+
+  const lightboxSrc = readFileSync(resolve(PKG_ROOT, 'src/ui/AttachmentLightbox.tsx'), 'utf8');
+  assert.match(
+    lightboxSrc,
+    /showingOfficeKitPdf \? `\$\{blobUrl\}#navpanes=0&view=FitH` : `\$\{blobUrl\}#view=FitH`/,
+    'officeKit 高保真 PDF 预览默认应隐藏缩略图导航并按页宽适应渲染',
+  );
+});
