@@ -210,6 +210,12 @@
   font-size: 11px;
 }
 
+.fmail-root .fmail-list-row .fmail-prio-badge {
+  height: 17px;
+  padding: 0 5px;
+  border-color: transparent;
+}
+
 .fmail-root .fmail-list-sender-text {
   min-width: 0;
   overflow: hidden;
@@ -866,8 +872,8 @@
 }
 
 .fmail-root .fmail-reader-stage {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 360px;
   display: flex;
   flex-direction: column;
 }
@@ -972,7 +978,7 @@
 
 .fmail-root .fmail-reader-attachments-below {
   flex: 0 0 auto;
-  padding: 8px 20px 10px;
+  padding: 6px 18px 8px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface);
 }
@@ -1079,7 +1085,7 @@
 .fmail-root .fmail-reader-iframe {
   width: 100%;
   flex: 1;
-  min-height: 160px;
+  min-height: 360px;
   border: none;
   background: var(--fmail-paper-surface);
 }
@@ -1180,8 +1186,8 @@
 .fmail-root .fmail-attachments-bar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 9px 12px;
+  gap: 5px;
+  padding: 7px 12px;
   border: var(--fmail-hairline) solid var(--fmail-border-subtle);
   border-radius: var(--fmail-radius-md);
   background: var(--fmail-surface-subtle);

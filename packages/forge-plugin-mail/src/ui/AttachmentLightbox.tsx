@@ -8,7 +8,7 @@ import {
   RASTER_IMAGE_MIMES,
 } from '../domain/attachment-preview.mjs';
 import { formatByteSize } from './format-utils.ts';
-import { IconDownload, IconExternalLink, IconFolder, IconPaperclip } from './icons.tsx';
+import { IconDownload, IconExternalLink, IconFolder, IconPaperclip, IconSparkles } from './icons.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useHostTheme } from './use-host-theme.ts';
 import { useModalFocus } from './use-modal-focus.ts';
@@ -699,6 +699,7 @@ export interface AttachmentLightboxProps {
   onSelectAttachment?: (attachment: MailAttachmentMeta) => void;
   supportsNativeFileActions?: boolean;
   supportsAttachmentDownload?: boolean;
+  onAskInChat?: (forceNewSession?: boolean) => void;
   onOpenSettings?: () => void;
   hostTheme?: 'light' | 'dark';
   onNotify?: (message: string) => void;
@@ -723,6 +724,7 @@ export function AttachmentLightbox({
   onSelectAttachment,
   supportsNativeFileActions = false,
   supportsAttachmentDownload = true,
+  onAskInChat,
   onOpenSettings,
   hostTheme,
   onNotify,
@@ -1634,6 +1636,23 @@ export function AttachmentLightbox({
             </button>
           ) : null}
           <div className="fmail-lightbox-actions-right">
+            {onAskInChat ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-testid="fmail-lightbox-ask-ai-btn"
+                aria-label="问小原 · 总结或拟稿"
+                title="问小原 · 总结或拟稿"
+                onClick={(event) => {
+                  const forceNew = Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey);
+                  onClose();
+                  onAskInChat(forceNew);
+                }}
+              >
+                <IconSparkles size={13} />
+                <span>小原</span>
+              </button>
+            ) : null}
             {nativeAvailable ? (
               <>
                 <button

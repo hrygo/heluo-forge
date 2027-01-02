@@ -2498,7 +2498,7 @@ export function App({
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
-          <div className="fmail-title-brand">
+          <div className="fmail-title-brand" data-compact-sr={canBrowseLocal ? 'true' : undefined}>
             <span className="fmail-brand-mark" aria-hidden="true">
               <IconMail size={14} />
               <span
@@ -2543,7 +2543,10 @@ export function App({
         <div className="fmail-topbar-spacer" aria-hidden="true" />
         <div className="fmail-topbar-right">
           {lastSyncedLabel ? (
-            <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
+            <span className="fmail-sync-clock" aria-live="polite">
+              <span className="fmail-sync-dot" data-tone={isConnected ? 'ok' : 'idle'} aria-hidden="true" />
+              <span>{isConnected ? '已同步' : '本地只读'} · {lastSyncedLabel}</span>
+            </span>
           ) : null}
           {totalReconcileCount > 0 ? (
             <button
@@ -2599,7 +2602,7 @@ export function App({
           <button
             type="button"
             className="fmail-btn"
-            data-variant="primary"
+            data-variant="brand"
             disabled={!isConnected || Boolean(composeDraft)}
             onClick={() => void openDraftFor('new')}
           >
@@ -3542,6 +3545,9 @@ export function App({
         }}
         supportsNativeFileActions={supportsNativeFileActions}
         supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
+        onAskInChat={isConnected && detail && lightboxState?.messageId === detail.id && detail.spamState === 'clean'
+          ? (forceNew = false) => void handleHandoffToChat(detail, false, forceNew)
+          : undefined}
         onOpenSettings={onOpenSettings}
         onNotify={(msg) => store.announce(msg)}
         onCacheStale={(msgId) => {

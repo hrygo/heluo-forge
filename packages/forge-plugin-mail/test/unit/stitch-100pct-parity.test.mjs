@@ -564,4 +564,87 @@ test('CORP-DSH-PLAN-055 Gate 2 regressions: MailEmbeddedChatPane hook order & co
     /@container\s+fmail-root\s+\(max-width:\s*1320px\)[\s\S]*?\[data-embedded-chat-open="true"\]\s+\.fmail-todos-layout\[data-has-evidence="true"\]/u,
     'workbench.css must collapse multi-column workbenches when embeddedChat is open at <= 1320px',
   );
+
+  // 6. G1–G7 gap-closure ratchets: Reader stage min-height, Lightbox single-row tabs & 小原 button, TodosPanel 2-col placeholder, brand CTA
+  const listReaderCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/list-reader.css'), 'utf8');
+  assert.match(listReaderCss, /\.fmail-reader-stage\s*\{[^}]*flex:\s*1\s+0\s+auto;[^}]*min-height:\s*360px/u, 'G1: .fmail-reader-stage must never crush iframe to min-height: 0');
+  const overlaysCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/overlays.css'), 'utf8');
+  assert.match(overlaysCss, /\.fmail-lightbox-tabs\s*\{[^}]*flex-wrap:\s*nowrap/u, 'G5: .fmail-lightbox-tabs must keep single-row horizontal scroll');
+  assert.match(appSrc, /data-compact-sr=\{canBrowseLocal \? 'true' : undefined\}/u, 'G2: topbar brand title must compact-sr when workspace tabs are visible');
+  assert.match(appSrc, /data-variant="brand"[\s\S]*?写邮件/u, 'G2: topbar compose button must use brand CTA variant');
+  assert.match(workbenchCss, /\.fmail-floating-island\s*\{[^}]*border-radius:\s*999px/u, 'G4: floating multi-select island must use frosted glass pill radius');
+
+  // 7. AttachmentLightbox renders 小原 button when onAskInChat is provided and calls it after closing
+  let lightboxClosed = 0;
+  let lightboxAskArgs = null;
+  let lbR;
+  await act(async () => {
+    lbR = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+      messageId: 'm_lb_1',
+      attachment: {
+        id: 'att_1',
+        fileName: '架构评审.txt',
+        mimeType: 'text/plain',
+        byteSize: 128,
+        cache: { status: 'failed', errorCode: 'NOT_FOUND' },
+      },
+      onAskInChat: (forceNew) => { lightboxAskArgs = forceNew; },
+      onClose: () => { lightboxClosed += 1; },
+    }));
+  });
+  const askBtn = lbR.root.findByProps({ 'data-testid': 'fmail-lightbox-ask-ai-btn' });
+  assert.equal(askBtn.props.title, '问小原 · 总结或拟稿');
+  await act(async () => {
+    askBtn.props.onClick({ metaKey: false, ctrlKey: false, shiftKey: false });
+  });
+  assert.equal(lightboxClosed, 1, 'Lightbox 小原 click must close modal first');
+  assert.equal(lightboxAskArgs, false, 'Lightbox 小原 click must invoke onAskInChat');
+  await act(async () => { lbR.unmount(); });
+
+  // 8. TodosPanel renders 2-col placeholder inspector before row click and swaps to active evidence drawer on click
+  const todoPlaceholderStore = {
+    getSnapshot: () => ({ globalToastMounted: false }),
+    subscribe: () => () => {},
+    announce: () => {},
+    apiFetch: async (path) => {
+      if (path.startsWith('/todos')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            items: [{
+              id: 'td_p1',
+              title: '复核 Q4 评审方案',
+              status: 'open',
+              priority: 'high',
+              messageId: 'm_p1',
+              messageFolderId: '1',
+              messageSubject: 'Q4 方案',
+              lifecycleBucket: 'active',
+            }],
+          },
+        };
+      }
+      if (path.startsWith('/commitments')) return { ok: true, status: 200, data: { items: [] } };
+      if (path === '/messages/m_p1') {
+        return {
+          ok: true,
+          status: 200,
+          data: { id: 'm_p1', folderId: '1', spamState: 'clean', from: { name: '张伟', email: ['zhang.wei', 'corp.example'].join('@') }, subject: 'Q4 方案', bodyView: { kind: 'text', text: '详情摘要' } },
+        };
+      }
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+  let tpR;
+  await act(async () => {
+    tpR = TestRenderer.create(React.createElement(ui.TodosPanel, { store: todoPlaceholderStore }));
+  });
+  assert.equal(tpR.root.findAllByProps({ className: 'fmail-evidence-drawer fmail-evidence-placeholder' }).length, 1, 'G7: TodosPanel must render empty 2-col placeholder before selection');
+  assert.equal(tpR.root.findAllByProps({ 'data-testid': 'fmail-todo-evidence-drawer' }).length, 0);
+  const evidenceBtn = tpR.root.findAllByType('button').find((b) => textOf(b) === '依据');
+  await act(async () => { evidenceBtn.props.onClick(); });
+  assert.equal(tpR.root.findAllByProps({ 'data-testid': 'fmail-todo-evidence-drawer' }).length, 1, 'G7: clicking 依据 must open active evidence drawer');
+  assert.equal(tpR.root.findAllByProps({ className: 'fmail-evidence-drawer fmail-evidence-placeholder' }).length, 0);
+  await act(async () => { tpR.unmount(); });
 });

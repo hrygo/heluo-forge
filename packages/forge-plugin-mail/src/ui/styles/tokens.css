@@ -54,6 +54,9 @@
   --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
   --fmail-button-primary: var(--dsw-alias-button-primary-fill);
   --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
+  --fmail-brand-cta-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 86%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-hover: color-mix(in srgb, var(--dsw-alias-state-business-primary) 78%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-fg: var(--dsw-alias-label-primary-foreground);
   --fmail-hover: var(--dsw-alias-interactive-bg-hover);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
@@ -132,6 +135,9 @@
   --fmail-hairline: 0.5px;
   --fmail-text-tertiary: color-mix(in srgb, var(--dsw-alias-label-secondary) 72%, var(--dsw-alias-label-tertiary));
   --fmail-accent-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 86%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-hover: color-mix(in srgb, var(--dsw-alias-state-business-primary) 78%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-fg: var(--dsw-alias-label-primary-foreground);
   --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-compose-width: clamp(420px, 46cqi, 600px);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
@@ -177,6 +183,9 @@ body[data-ds-dark-theme] .fmail-assistant-actions,
 body[data-ds-dark-theme] .fmail-context-menu,
 body[data-ds-dark-theme] .fmail-ws-mark {
   --fmail-glass-surface: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 76%, transparent);
+  --fmail-brand-cta-bg: var(--dsw-alias-state-business-primary);
+  --fmail-brand-cta-hover: color-mix(in srgb, var(--dsw-alias-state-business-primary) 88%, var(--dsw-alias-label-primary));
+  --fmail-brand-cta-fg: var(--dsw-alias-label-primary-foreground);
   --fmail-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent), inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
   --fmail-bevel-btn: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
   --fmail-bevel-primary: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 14%, transparent), 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 56%, transparent);
