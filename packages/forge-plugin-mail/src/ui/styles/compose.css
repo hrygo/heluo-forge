@@ -158,14 +158,40 @@
 .fmail-root .fmail-compose-fields {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 6px 14px;
   max-height: 45%;
   overflow-y: auto;
   overscroll-behavior: contain;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+}
+
+.fmail-root .fmail-compose-to-row,
+.fmail-root .fmail-compose-fields > .fmail-field-with-dismiss,
+.fmail-root .fmail-compose-fields > .fmail-field-row {
+  padding-bottom: 4px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+}
+
+.fmail-root .fmail-compose-fields > :last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.fmail-root .fmail-compose-fields .fmail-chip-list,
+.fmail-root .fmail-compose-fields .fmail-subject-input-wrap .fmail-input {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fmail-root .fmail-compose-fields .fmail-chip-list:focus-within,
+.fmail-root .fmail-compose-fields .fmail-subject-input-wrap .fmail-input:focus {
+  border-color: var(--fmail-accent-border);
+  background: var(--fmail-surface);
+  box-shadow: var(--fmail-focus-glow);
 }
 
 .fmail-root .fmail-compose-to-row {

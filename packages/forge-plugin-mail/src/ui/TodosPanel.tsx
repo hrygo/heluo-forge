@@ -696,27 +696,34 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
               {isPlannedToday ? '已在今天' : '+ 加入今天'}
             </button>
           ) : null}
-          {todo.messageId ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void openEvidence(todo)}>
-              依据
+          <span className="fmail-row-hover-actions">
+            {todo.messageId ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void openEvidence(todo)}>
+                依据
+              </button>
+            ) : null}
+            {todo.messageId && todo.messageFolderId && onOpenMessage ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                查看原邮件
+              </button>
+            ) : null}
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(todo)}>
+              编辑
             </button>
-          ) : null}
-          {todo.messageId && todo.messageFolderId && onOpenMessage ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-              查看原邮件
+            {todo.status === 'open' ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
+                {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
+              </button>
+            ) : null}
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
+              {todo.status === 'done' ? '恢复' : '完成'}
             </button>
-          ) : null}
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(todo)}>
-            编辑
-          </button>
-          {todo.status === 'open' ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
-              {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
-            </button>
-          ) : null}
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
-            {todo.status === 'done' ? '恢复' : '完成'}
-          </button>
+            {pendingDeleteId !== todo.id ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(todo.id)}>
+                删除
+              </button>
+            ) : null}
+          </span>
           {pendingDeleteId === todo.id ? (
             <>
               <button
@@ -736,11 +743,7 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
                 取消
               </button>
             </>
-          ) : (
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(todo.id)}>
-              删除
-            </button>
-          )}
+          ) : null}
         </div>
         </>
         )}

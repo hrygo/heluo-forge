@@ -647,4 +647,13 @@ test('CORP-DSH-PLAN-055 Gate 2 regressions: MailEmbeddedChatPane hook order & co
   assert.equal(tpR.root.findAllByProps({ 'data-testid': 'fmail-todo-evidence-drawer' }).length, 1, 'G7: clicking 依据 must open active evidence drawer');
   assert.equal(tpR.root.findAllByProps({ className: 'fmail-evidence-drawer fmail-evidence-placeholder' }).length, 0);
   await act(async () => { tpR.unmount(); });
+
+  // 9. U1–U5 Stitch craftsmanship ratchets: de-boxed Reader contact header, MailList aligned sender axis, progressive hover row actions, 880px search split
+  assert.match(listReaderCss, /\.fmail-contact-card\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/u, 'U1: .fmail-contact-card must stay borderless and transparent at rest');
+  assert.match(workbenchCss, /\.fmail-linked-todos-row\s*\{[^}]*padding:\s*0;/u, 'U1: .fmail-linked-todos-row must not double-indent inside reader header');
+  const mailListSrc = readFileSync(join(PKG_ROOT, 'src/ui/MailList.tsx'), 'utf8');
+  const senderBlock = mailListSrc.slice(mailListSrc.indexOf('<span className="fmail-list-sender">'), mailListSrc.indexOf('<span className="fmail-list-meta-right">'));
+  assert.doesNotMatch(senderBlock, /fmail-prio-badge/u, 'U2: MailList must keep priority badge out of Row 1 sender axis');
+  assert.match(workbenchCss, /\.fmail-row-hover-actions/u, 'U3: workbench.css must support progressive hover row actions');
+  assert.match(workbenchCss, /\.fmail-modal\.fmail-search-modal\s*\{[^}]*width:\s*min\(880px,/u, 'U5: GlobalSearchModal must use 880px split width matching F12');
 });

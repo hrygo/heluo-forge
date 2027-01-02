@@ -1347,6 +1347,7 @@ export function Compose({
         <div className="fmail-compose-head">
           <div className="fmail-compose-title-group">
             <h2 className="fmail-title fmail-title-brand"><IconCompose size={15} /><span>{composeTitle}</span></h2>
+            {fromAddress ? <span className="fmail-compose-from">发件人：{fromAddress}</span> : null}
             {onSwitchDraft ? (
               <button
                 ref={draftSwitchBtnRef}
@@ -1557,11 +1558,6 @@ export function Compose({
 
         {!zenMode ? (
           <div className="fmail-compose-fields">
-            {fromAddress ? (
-              <div className="fmail-compose-from-row">
-                <span className="fmail-compose-from">{`发件人：${fromAddress}`}</span>
-              </div>
-            ) : null}
             <div className="fmail-compose-to-row">
               <RecipientPicker
                 ref={toPickerRef}

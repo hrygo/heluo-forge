@@ -704,7 +704,7 @@
 }
 
 .fmail-root .fmail-modal.fmail-search-modal {
-  width: min(820px, calc(100% - 32px));
+  width: min(880px, calc(100% - 32px));
   max-height: min(640px, calc(100% - 80px));
   display: flex;
   flex-direction: column;
@@ -720,7 +720,7 @@
 
 .fmail-root .fmail-search-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(240px, 0.85fr);
+  grid-template-columns: minmax(260px, 0.95fr) minmax(320px, 1.05fr);
   gap: 12px;
   flex: 1;
   min-height: 0;
@@ -1938,6 +1938,22 @@
   margin-left: auto;
 }
 
+.fmail-root .fmail-row-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  transition: opacity var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-wb-item:not(:hover):not(:focus-within):not([data-selected="true"]):not(:has(.fmail-snooze-popover)) .fmail-row-hover-actions,
+  .fmail-root .fmail-today-rail .fmail-wb-item:not(:hover):not(:focus-within):not([data-selected="true"]):not(:has(.fmail-snooze-popover)) > .fmail-batch-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 .fmail-root .fmail-todos-group {
   display: flex;
   flex-direction: column;
@@ -2351,7 +2367,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 20px;
+  padding: 0;
 }
 
 .fmail-root .fmail-linked-actions-list {

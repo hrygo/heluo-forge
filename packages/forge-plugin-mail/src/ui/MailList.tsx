@@ -435,9 +435,6 @@ export function MailList({
                       />
                     </span>
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
-                    {isImportantPriority(item.priority) ? (
-                      <span className="fmail-prio-badge" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
-                    ) : null}
                     <span className="fmail-list-sender-text">{highlightMatch(sender, searchQuery)}</span>
                   </span>
                   <span className="fmail-list-meta-right">
@@ -475,6 +472,9 @@ export function MailList({
                     const overflow = badges.length - shown.length;
                     return (
                       <>
+                        {isImportantPriority(item.priority) ? (
+                          <span className="fmail-prio-badge" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
+                        ) : null}
                         {shown.map((b) => (
                           <span key={b.key} className="fmail-badge" data-tone={b.tone === 'quiet' ? undefined : b.tone} data-quiet={b.tone === 'quiet' ? 'true' : undefined} data-testid={b.testId}>{b.label}</span>
                         ))}
