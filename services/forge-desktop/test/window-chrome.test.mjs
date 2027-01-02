@@ -321,3 +321,17 @@ test('status.html includes an integrated top drag region, shimmer progressbar, a
   assert.match(statusHtml, /window\.__heluoSetDiagnosis/u);
   assert.match(statusHtml, /^\s*\[hidden\]\s*\{\s*display:\s*none\s*!important/mu);
 });
+
+test('chromeInjectionCss prevents broad topbar drag rule from overriding interactive button descendants', () => {
+  const macCss = flatCss(chromeInjectionCss({ platform: 'darwin' }));
+  assert.ok(
+    macCss.includes(':where(header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child) { -webkit-app-region: drag; }'),
+    'broad drag selectors must be wrapped in :where() so they never outrank no-drag rules',
+  );
+  for (const platform of ['darwin', 'win32']) {
+    const css = flatCss(chromeInjectionCss({ platform }));
+    for (const selector of ['button *', 'a *', '[role="button"] *', '[role="menuitem"] *', '[role="tab"] *', '[role="link"] *']) {
+      assert.ok(css.includes(selector), `${platform} no-drag rule must include ${selector}`);
+    }
+  }
+});

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EMBEDDED_STARTER_PROMPTS, buildEmbeddedStarterDraft } from './embedded-starters.ts';
 import {
   IconAlertTriangle,
   IconChevronDown,
@@ -28,12 +29,6 @@ const MIN_WIDTH = 340;
 const MAX_WIDTH = 560;
 const DEFAULT_WIDTH = 420;
 const WIDTH_STORAGE_KEY = 'fmail_embedded_chat_width';
-
-const STARTER_PROMPTS: Array<{ id: string; label: string; desc: string; prompt: string }> = [
-  { id: 'summary', label: '总结要点', desc: '提炼核心结论与时间节点', prompt: '请提炼当前邮件的核心结论与关键时间节点，并列出需要我确认的事项。' },
-  { id: 'reply', label: '起草回复', desc: '生成简洁回复草稿不自动发送', prompt: '请基于当前邮件帮我拟一封简洁得体的回复草稿（仅草稿，不自动发送）。' },
-  { id: 'todos', label: '提取待办', desc: '列出行动项、责任人与期限', prompt: '请识别当前邮件中需要跟进的行动项，列出负责人、截止时间与建议优先级。' },
-];
 
 function readSavedWidth(): number {
   try {
@@ -307,6 +302,12 @@ export function MailEmbeddedChatPane({
     });
   }, [activeMessage, currentSessionSummary?.blank, embedded?.linkedMessageId, open, status, store]);
 
+  const nextSessionBlank = Boolean(currentSessionSummary?.blank || !currentSessionSummary);
+  React.useEffect(() => {
+    if (!open || Boolean(embedded?.sessionBlank) === nextSessionBlank) return;
+    store.setEmbeddedChatState?.({ sessionBlank: nextSessionBlank });
+  }, [embedded?.sessionBlank, nextSessionBlank, open, store]);
+
   if (!open || snap.iamDenied) return null;
 
   const canRenderNative = Boolean(
@@ -415,32 +416,8 @@ export function MailEmbeddedChatPane({
 
   const handleStarterPrompt = (promptText: string) => {
     if (!heldRef || !bridge) return;
-    if (embedded?.linkedMessageId) {
-      const wireTitle = String(embedded.linkedSubject || '（无主题）')
-        .replace(/[\r\n]+/gu, ' ')
-        .replace(/\[/gu, '(')
-        .replace(/\]/gu, ')')
-        .trim()
-        .slice(0, 120) || '（无主题）';
-      const mailRef = `forge-mail:msg:${embedded.linkedMessageId}`;
-      void bridge.fillSessionDraft(heldRef, {
-        prompt: `@[${wireTitle}](${mailRef}) ${promptText}`,
-        shortPrompt: promptText,
-        reference: {
-          source: 'forge-mail',
-          ref: mailRef,
-          label: wireTitle,
-          appearance: 'file',
-          clipboardText: `邮件：${wireTitle}`,
-        },
-      }).then((outcome) => {
-        if (outcome !== 'draft') {
-          store.announce('当前会话尚未就绪，请稍后再试');
-        }
-      });
-      return;
-    }
-    void bridge.fillSessionDraft(heldRef, promptText).then((outcome) => {
+    const spec = buildEmbeddedStarterDraft(embedded, promptText);
+    void bridge.fillSessionDraft(heldRef, spec.reference ? spec : spec.prompt).then((outcome) => {
       if (outcome !== 'draft') {
         store.announce('当前会话尚未就绪，请稍后再试');
       }
@@ -574,7 +551,7 @@ export function MailEmbeddedChatPane({
             {status !== 'recovery' && status !== 'unavailable' && workspaceId && bridge ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-icon fmail-btn-compact"
+                className="fmail-btn fmail-btn-icon fmail-btn-toolbar fmail-btn-compact"
                 aria-label="新建对话"
                 title="新建对话"
                 disabled={busyAction}
@@ -587,7 +564,7 @@ export function MailEmbeddedChatPane({
             {sessionId && bridge ? (
               <button
                 type="button"
-                className={isNarrow ? 'fmail-btn fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-compact'}
+                className={isNarrow ? 'fmail-btn fmail-btn-toolbar fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-toolbar fmail-btn-compact'}
                 aria-label="全屏打开"
                 title="在完整对话页中打开"
                 data-testid="fmail-embedded-open-main"
@@ -600,7 +577,7 @@ export function MailEmbeddedChatPane({
             <button
               ref={closeBtnRef}
               type="button"
-              className={isNarrow ? 'fmail-btn fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-compact'}
+              className={isNarrow ? 'fmail-btn fmail-btn-toolbar fmail-btn-compact' : 'fmail-btn fmail-btn-icon fmail-btn-toolbar fmail-btn-compact'}
               aria-label="收起小原对话栏"
               title="收起"
               data-testid="fmail-embedded-close"
@@ -637,9 +614,11 @@ export function MailEmbeddedChatPane({
               <button
                 type="button"
                 className="fmail-inline-link"
+                aria-label="取消关联当前邮件"
+                title="取消关联当前邮件"
                 onClick={() => store.clearEmbeddedLinkedContext?.()}
               >
-                取消关联
+                取消
               </button>
             </div>
           </div>
@@ -721,7 +700,7 @@ export function MailEmbeddedChatPane({
               </div>
               {(currentSessionSummary?.blank || !currentSessionSummary) ? (
                 <div className="fmail-embedded-chat-starter-grid" aria-label="快捷起始卡片">
-                  {STARTER_PROMPTS.map((item) => (
+                  {EMBEDDED_STARTER_PROMPTS.map((item) => (
                     <button
                       key={item.id}
                       type="button"
@@ -734,9 +713,9 @@ export function MailEmbeddedChatPane({
                   ))}
                 </div>
               ) : null}
-              {embedded?.linkedMessageId && currentSessionSummary && !currentSessionSummary.blank ? (
+              {!snap.inputDockMounted && embedded?.linkedMessageId && currentSessionSummary && !currentSessionSummary.blank ? (
                 <div className="fmail-embedded-chat-starters fmail-embedded-chat-anchored-chips" aria-label="快捷提问">
-                  {STARTER_PROMPTS.map((item) => (
+                  {EMBEDDED_STARTER_PROMPTS.map((item) => (
                     <button
                       key={item.id}
                       type="button"

@@ -134,7 +134,7 @@ export function contentBounds({ width, height, barHeight = 0, fullscreen = false
  */
 export function chromeInjectionCss({ platform } = {}) {
   const noDragRule = [
-    'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="link"], [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
+    'button, button *, a, a *, input, textarea, select, [role="button"], [role="button"] *, [role="menuitem"], [role="menuitem"] *, [role="tab"], [role="tab"] *, [role="link"], [role="link"] *, [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
     '  -webkit-app-region: no-drag;',
     '}',
   ];
@@ -187,7 +187,7 @@ export function chromeInjectionCss({ platform } = {}) {
     ].join('\n');
   }
   const rules = [
-    'header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child {',
+    ':where(header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child) {',
     '  -webkit-app-region: drag;',
     '}',
     ...noDragRule,

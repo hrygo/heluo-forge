@@ -102,7 +102,9 @@ body:has(.fiam-banner) .fmail-root {
 }
 
 .fmail-topbar button,
+.fmail-topbar button *,
 .fmail-topbar a,
+.fmail-topbar a *,
 .fmail-topbar input,
 .fmail-topbar select {
   -webkit-app-region: no-drag;
@@ -1769,6 +1771,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   color: var(--fmail-text);
   font: var(--fmail-font-ui-strong);
   white-space: nowrap;
+  user-select: none;
   cursor: pointer;
   box-shadow: var(--fmail-bevel-btn);
   transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease),
@@ -2332,10 +2335,19 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
   min-height: 44px;
   padding: 6px 10px 6px 12px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface);
+}
+
+.fmail-embedded-chat-header .fmail-btn-icon.fmail-btn-toolbar.fmail-btn-compact {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
 }
 
 .fmail-embedded-chat-title-group {
@@ -2495,6 +2507,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
   padding: 6px 12px;
   background: var(--fmail-surface-subtle);
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
@@ -2614,6 +2627,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+  flex-shrink: 0;
   padding: 8px 12px 6px;
 }
 
@@ -2684,6 +2698,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  flex-shrink: 0;
   padding: 10px 12px 6px;
 }
 
@@ -2718,14 +2733,16 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 .fmail-embedded-conversation-slot {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   overflow: hidden;
 }
 
 .fmail-embedded-chat-foot-hint {
-  padding: 4px 12px 8px;
+  flex-shrink: 0;
+  padding: 5px 12px 9px;
   font: var(--fmail-font-caption);
+  line-height: 1.4;
   color: var(--fmail-text-muted);
   text-align: center;
 }

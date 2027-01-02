@@ -417,6 +417,7 @@ export function createMailStore(
     pendingReference: null,
     pendingPromptNonce: 0,
     resumed: false,
+    sessionBlank: false,
     status: 'idle',
     error: null,
   };
@@ -3744,7 +3745,7 @@ export function apply(ctx: SlotContext): void {
     return React.createElement(
       PluginErrorBoundary,
       { title: '小原邮件' },
-      React.createElement(ComposerCapsule, { store }),
+      React.createElement(ComposerCapsule, { store, sessionId }),
     );
   }
 
