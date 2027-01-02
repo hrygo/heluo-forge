@@ -158,6 +158,11 @@ export function parseFrontmatter(text, { allowBlockScalars = false } = {}) {
       index = parsed.nextIndex;
       continue;
     }
+    const isQuoted = rest.length >= 2
+      && ((rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'")));
+    if (!isQuoted && /:(?:[ \t]|$)/u.test(rest)) {
+      return { error: `frontmatter line ${index + 1} contains an unquoted ": " in scalar value (quote the value)` };
+    }
     fields.set(key, unquote(rest));
     index += 1;
   }

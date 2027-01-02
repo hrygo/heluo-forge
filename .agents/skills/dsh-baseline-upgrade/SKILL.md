@@ -1,6 +1,6 @@
 ---
 name: dsh-baseline-upgrade
-description: 升级或评审 Heluo Forge 仓库锁定的 DSH 版本（.dsh-version）时使用：从相邻版本升级指南和真实源码差异出发，核对版本单一真源、运行时台账、宿主接口、实验性 bundle、锁定宿主探针与全量验收，并给出可复用的检查清单。不用于安装后 profile 的插件兼容排障或普通缺陷修复。
+description: 升级或评审 Heluo Forge 仓库锁定的 DSH 版本（.dsh-version）：核对相邻升级指南、版本单一真源、运行时锁台账、宿主接缝、实验性 bundle 与锁定宿主探针；不用于常规插件开发或安装后 profile 排障。
 ---
 
 # DSH 锁定版本升级

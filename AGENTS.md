@@ -4,7 +4,7 @@
 
 ## 0. 工具链与门禁
 
-严格遵循 [.node-version](.node-version)、[package.json](package.json) 与 [.dsh-version](.dsh-version)，**严禁擅自改动全局运行时环境**。提交前跑全量 `pnpm check`（纯内部受控豁免用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`），不得用 `check:repo` / `check:docs` 等单项结果替代；推送前跑 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`。其余脚本见 [package.json](package.json) 与 [检查命令全表](CONTRIBUTING.md#7-检查命令)。
+严格遵循当前目标分支的 [.node-version](.node-version)、[package.json](package.json) 与 [.dsh-version](.dsh-version)（以 `main` 为合并目标的改动必须严格锁定 `main` 的 `.dsh-version` 与配套运行时台账，严禁混入 `alpha` 实验基线），**严禁擅自改动全局运行时环境**。提交前跑全量 `pnpm check`（纯内部受控豁免用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`），不得用 `check:repo` / `check:docs` 等单项结果替代；推送前跑 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`。其余脚本见 [package.json](package.json) 与 [检查命令全表](CONTRIBUTING.md#7-检查命令)。
 
 ## 1. 工程定位与边界
 
@@ -47,24 +47,23 @@
 
 ## 3. 任务驱动的路由矩阵
 
+> **双平面技能边界**：`.agents/skills/*` 为面向本仓研发、发版与运维治理的项目技能；`packages/*/skills/*`（及构建期上游 `egm` / `ppt-report` 快照）为随员工包注入小原 Work 宿主 `ctx.skills` 的产品运行时技能（受 `check-skills.mjs`、`check-resident-context.mjs` 与 `aihub-gate` 约束，**维护本仓源码时不得当作仓库流程调用**）。
+
 ### 3.1 项目技能路由（按需加载）
 
-| 当前任务 | 项目技能 |
-|---|---|
-| 界定需求、新建/补全 Issue、架构或契约变更 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
-| 从零接入随员工包交付的插件 | [add-forge-plugin](.agents/skills/add-forge-plugin/SKILL.md) |
-| 修改现有插件或桌面宿主集成 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
-| 复测缺陷、员工包首启或交付场景 | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
-| 日常 PR 记录用户可见变更碎片（`changelog.d/`） | [changelog-entry](.agents/skills/changelog-entry/SKILL.md) |
-| macOS 本地模拟 IAM 登录、续期与模型验收 | [mock-iam-testing](.agents/skills/mock-iam-testing/SKILL.md) |
-| 提交、验签、PR 与必需检查 | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
-| PR 代码与文档审查、P0–P3 判定与发 RC | [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md) |
-| 发版聚合变更碎片、撰写版本摘要与校验 tag 日志 | [changelog-release](.agents/skills/changelog-release/SKILL.md) |
-| 制作员工包、核对草稿与产物来源 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
-| 同步受保护 `alpha` 分支、发布 alpha 测试版与特性回流 `main` | [alpha-release-branch](.agents/skills/alpha-release-branch/SKILL.md) |
-| 试点上线、扩量及在服实例恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
-| 升级或评审 DSH 锁定版本（`.dsh-version`） | [dsh-baseline-upgrade](.agents/skills/dsh-baseline-upgrade/SKILL.md) |
-| 制作小原 Work 系列 16:9 宣传片与母带验收 | [produce-promo-video](.agents/skills/produce-promo-video/SKILL.md) |
+| 阶段 / 专项 | 当前任务 | 项目技能 |
+|---|---|---|
+| L1 立项设计 | 界定需求、新建/补全 Issue（查重+里程碑）、架构/契约/受控文档规划 | [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md) |
+| L2 新插件准入 | 从零新建随员工包与桌面安装包交付的 `@heluo/forge-*` 插件 | [add-forge-plugin](.agents/skills/add-forge-plugin/SKILL.md) |
+| L3 存量实施 | 修改既有插件/底座/桌面壳、`services/*`、`scripts/*` 检查器守卫，或修复代码缺陷与单测 | [implement-forge-integration](.agents/skills/implement-forge-integration/SKILL.md) |
+| L4 回归与验收 | 复测运行态缺陷、三端安装包首启/覆盖升级、企业 IAM 联调及 macOS 本地模拟 IAM | [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md) |
+| L5 PR 交付 | 编写 `changelog.d/` 变更碎片、本地门禁验签、创建/重签同仓 PR 与核对必需 CI | [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md) |
+| L6 只读审查 | PR 代码与文档审查、路由 L0–L4/UI/FinOps 真源、P0–P3 判定与发 RC | [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md) |
+| L7 切版与发包 | 发版聚合 `changelog.d/` 晋升 `CHANGELOG.md`、打 tag、核对草稿资产与恢复失败运行 | [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md) |
+| L8 试点运维 | 试点上线/扩量准入核对、在服实例故障排查与受控升级回滚恢复 | [operate-forge-rollout](.agents/skills/operate-forge-rollout/SKILL.md) |
+| S1 基线升版 | 升级或评审 DSH 锁定版本（`.dsh-version`）与全量锁定宿主探针 | [dsh-baseline-upgrade](.agents/skills/dsh-baseline-upgrade/SKILL.md) |
+| S2 Alpha 预发分支 | 管理受保护 `alpha` 分支 merge-down 同步、测试版祖先门禁与成熟特性回流 `main` | [alpha-release-branch](.agents/skills/alpha-release-branch/SKILL.md) |
+| S3 宣传片制作 | 制作小原 Work 系列 16:9 宣传片与双母带 QA 验收 | [produce-promo-video](.agents/skills/produce-promo-video/SKILL.md) |
 
 ### 3.2 专项规范深潜入口
 
@@ -95,13 +94,13 @@
 
 ## 5. DSH 插件高阶规范
 
-新增或修改 `@heluo/forge-*` 插件前必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)（P1–P13 与复核清单）；涉及浏览器侧视图、槽位挂载或样式时同步遵循[插件统一 UI 框架规范](docs/design/plugin-ui-framework.md)、复用 [@heluo/forge-ui](packages/forge-ui/README.md) 并登记[全局 UI 注册表](scripts/lib/ui-registry.mjs)。
+新增或修改 `@heluo/forge-*` 插件前必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)（P1–P13 与复核清单）；涉及浏览器侧视图、槽位挂载、会话承接（P13）或样式时，同步遵循 [§3.2 插件统一 UI 框架](#32-专项规范深潜入口) 中的设计规范、`@heluo/forge-ui` 静态内联与全局 UI 注册表要求。
 
 ## 6. Issue、提交与评审纪律
 
 - **建 Issue 必查存量且必挂里程碑**：按 [plan-forge-change](.agents/skills/plan-forge-change/SKILL.md#创建-issue-前审查已有-issue-与-pr) 检索 open/closed Issue 与 PR 并指定开放里程碑。
 - **提交与基线**：提交信息引用 Issue 用内联写法（如 `关联 issue #12`），避免 `#` 开头被 `git stripspace --strip-comments` 剥离；严禁在网页端更新 PR 基线（原因与重签 SOP 见 [prepare-forge-pr](.agents/skills/prepare-forge-pr/SKILL.md)）。
-- **评审拦截红线**：正式版默认启用但未达 §1 红线或造成 UI 困扰的改动按 P1 发 RC（详见 [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md)）。
+- **评审拦截红线**：正式版默认启用但违背 [§1 红线](#1-工程定位与边界) 的改动按 P1 发 RC（详见 [review-forge-pr](.agents/skills/review-forge-pr/SKILL.md)）。
 
 ## 7. 验证流与交付标准化闭环
 
@@ -110,7 +109,7 @@
 1. 迭代期先跑受影响检查器与单测；缺陷修复按 [§4.1](#41-缺陷修复与防回归) 证明回归有效。
 2. 提交前与推送前按 [§0](#0-工具链与门禁) 执行全量 `pnpm check` 与敏感扫描验签。
 3. 创建/更新 PR 后跑 `pnpm pr:check`，再用 `gh pr checks <PR号> --required` 核对确切 PR head 与必需检查。
-4. 发版前按 [changelog-release](.agents/skills/changelog-release/SKILL.md) 聚合碎片并核验正式 `vX.Y.Z` 开箱即用与 UI 零困扰红线；制包与草稿终检按 [统一构建验收与恢复](.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复) 执行；目标机模拟 IAM 按[目标机 IAM 模拟 SOP](packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)留证。
+4. 发版切版、草稿资产终检走 [heluo-forge-release-bundle](.agents/skills/heluo-forge-release-bundle/SKILL.md)，目标机三端安装与真实/模拟 IAM 验收留证走 [verify-app-regressions](.agents/skills/verify-app-regressions/SKILL.md)。
 
 ### 7.2 交付报告规范
 

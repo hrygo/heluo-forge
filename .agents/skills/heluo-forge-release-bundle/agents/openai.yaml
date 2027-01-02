@@ -1,3 +1,5 @@
 interface:
-  display_name: "企业 DSH 交付包制作"
-  short_description: "通过 GitHub Actions 制作与核对员工包、桌面安装包和站点草稿资产"
+  display_name: "企业 DSH 发版切版与交付包构建"
+  short_description: "聚合 changelog.d 晋升 CHANGELOG、打 tag 并通过 release-bundle 制作核对交付包"
+policy:
+  allow_implicit_invocation: false

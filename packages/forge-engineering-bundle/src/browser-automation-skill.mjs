@@ -36,8 +36,6 @@ export const INVOCATION = Object.freeze({ modelInvocable: true, userInvocable: t
 /** 与宿主 `BUNDLED_SKILL_RANK` 同值（不 import 宿主包，离线用例也能装载）。 */
 const BUNDLED_SKILL_RANK = 600;
 
-export const DESCRIPTION = '在已配置企业 npm 源的内网 Windows、macOS 或 Linux 主机上，用 playwright-core 与系统 Edge/Chrome 做浏览器级自动化；按平台预设先查 pnpm registry，再按需安装锁定版本并冒烟。不绕过来源与登录边界，不替代 CUA。';
-
 export const WHEN_TO_USE = '当用户要求在内网浏览器中打开、操作、采集或核验指定网页，或指令点名 browser-automation / enterprise-browser-automation 时按需加载；安装依赖与启动浏览器前需用户明确确认。';
 
 export class BrowserAutomationSkillError extends Error {
@@ -51,8 +49,19 @@ export class BrowserAutomationSkillError extends Error {
 /** 每个 Context 上已装配的 teardown；同 Context 重放同一行时幂等，不触发宿主重名错误。 */
 const ASSEMBLED = new WeakMap();
 
-/** 去掉 Agent Skill 的 YAML frontmatter，只把正文交给宿主。 */
-function readSkillBody() {
+function unquoteYamlScalar(value) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2
+    && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+/** 解析 Agent Skill 的 YAML frontmatter 与正文，确保 description 与 SKILL.md 单一真源一致。 */
+function readSkillDocument() {
   if (!existsSync(SKILL_PATH)) {
     throw new BrowserAutomationSkillError(`browser automation skill resource is missing: ${SKILL_PATH}`, 'BROWSER_AUTOMATION_SKILL_MISSING');
   }
@@ -64,17 +73,25 @@ function readSkillBody() {
   if (close === -1) {
     throw new BrowserAutomationSkillError('browser automation SKILL.md frontmatter is not closed', 'BROWSER_AUTOMATION_SKILL_INVALID');
   }
+  const frontmatter = text.slice(4, close);
+  const descMatch = /^description:[ \t]*(.+)$/mu.exec(frontmatter);
+  const description = descMatch ? unquoteYamlScalar(descMatch[1]) : '';
+  if (description.length === 0) {
+    throw new BrowserAutomationSkillError('browser automation SKILL.md frontmatter is missing description', 'BROWSER_AUTOMATION_SKILL_INVALID');
+  }
   const body = text.slice(close + 5).replace(/^\n+/u, '');
   if (body.length === 0) {
     throw new BrowserAutomationSkillError('browser automation SKILL.md has an empty body', 'BROWSER_AUTOMATION_SKILL_INVALID');
   }
-  return body;
+  return { description, body };
 }
 
-function candidateFor() {
+export const DESCRIPTION = readSkillDocument().description;
+
+function candidateFor(description = DESCRIPTION) {
   return {
     name: SKILL_NAME,
-    description: DESCRIPTION,
+    description,
     whenToUse: WHEN_TO_USE,
     provider: PROVIDER_NAME,
     source: 'bundled',
@@ -111,18 +128,18 @@ export function apply(ctx) {
   const existing = ASSEMBLED.get(ctx);
   if (existing !== undefined) return existing;
 
-  const content = readSkillBody();
+  const { description, body: content } = readSkillDocument();
   let unregister;
   if (canProvider) {
     unregister = skills.registerProvider(() => ({
       name: PROVIDER_NAME,
-      list: async () => [candidateFor()],
-      get: async (request) => (isOwnRequest(request) ? { ...candidateFor(), content } : undefined),
+      list: async () => [candidateFor(description)],
+      get: async (request) => (isOwnRequest(request) ? { ...candidateFor(description), content } : undefined),
     }));
   } else {
     unregister = skills.register({
       name: SKILL_NAME,
-      description: DESCRIPTION,
+      description,
       whenToUse: WHEN_TO_USE,
       content,
       source: 'custom',

@@ -53,7 +53,7 @@
 ## 5. 文档、记录与收口
 
 - [ ] 更新[需求基线 AS-4](../../../../docs/requirements/requirements-baseline.md)、平台架构与受影响模块设计兼容声明及验证记录（写明版本、提交、耗时、未验项）。
-- [ ] 按 [changelog-entry](../../changelog-entry/SKILL.md) 写 `changelog.d/` 碎片；升级 PR 用 `Part of #<issue>` 关联并逐项附本清单结果。
+- [ ] 按 [prepare-forge-pr](../../prepare-forge-pr/SKILL.md) 写 `changelog.d/` 碎片；升级 PR 用 `Part of #<issue>` 关联并逐项附本清单结果。
 - [ ] 存在未解接口差异时保持旧 `.dsh-version` 不合并，并在 issue 记录阻塞。
 
 ## 6. 历史回归样本

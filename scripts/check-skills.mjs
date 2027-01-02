@@ -19,6 +19,8 @@ export { PERSONAL_PATH, fileLink, parseFrontmatter };
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 const SKILL_NAME_MAX = 64;
 const SKILL_DESCRIPTION_MAX = 1024;
+const PROJECT_SKILL_DESCRIPTION_MAX = 200;
+const NEGATIVE_BOUNDARY_PATTERN = /(?:不用于|不适用|仅用于|仅限|仅在|Do NOT|Never)/u;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git']);
 
 /**
@@ -206,6 +208,61 @@ function skillRoutingSection(agentsText) {
   return match ? match[1] : agentsText;
 }
 
+function hasSkillRoutingHeading(agentsText) {
+  return /^###[ \t]+3\.1\b/mu.test(agentsText);
+}
+
+function unquoteYamlScalar(value) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2
+    && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function parseOpenAiYaml(text) {
+  const fields = new Map();
+  let currentSection = null;
+  for (const rawLine of text.replace(/\r\n/gu, '\n').split('\n')) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (indent === 0) {
+      const sectionMatch = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(trimmed);
+      if (sectionMatch && sectionMatch[2] === '') {
+        currentSection = sectionMatch[1];
+      } else {
+        currentSection = null;
+      }
+      continue;
+    }
+    if (currentSection !== null) {
+      const entryMatch = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u.exec(trimmed);
+      if (entryMatch) {
+        fields.set(`${currentSection}.${entryMatch[1]}`, unquoteYamlScalar(entryMatch[2]));
+      }
+    }
+  }
+  return fields;
+}
+
+function collectRoutedProjectSkillLinks(agentsText) {
+  const section = skillRoutingSection(agentsText);
+  const links = [];
+  for (const rawTarget of extractMarkdownLinks(section)) {
+    const parsed = fileLink(rawTarget);
+    if (!parsed || !parsed.path) continue;
+    const normalized = parsed.path.replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '');
+    if (normalized.startsWith('.agents/skills/') && normalized.endsWith('/SKILL.md')) {
+      links.push(normalized);
+    }
+  }
+  return links;
+}
+
 function collectWrongCaseSkillFiles(root, directory, found) {
   let entries;
   try {
@@ -245,6 +302,86 @@ export function findUnroutedProjectSkills(root) {
     .sort();
 }
 
+/**
+ * Enforce MECE invariants on repository-level project skills (`.agents/skills/*`)
+ * and `AGENTS.md §3.1` 1:1 routing.
+ *
+ * @param {string} root repository root
+ * @returns {{errors: string[], counts: {projectSkills: number}}}
+ */
+export function checkProjectSkillsMece(root) {
+  const repositoryRoot = resolve(root);
+  const skillsDir = join(repositoryRoot, '.agents', 'skills');
+  const agentsPath = join(repositoryRoot, 'AGENTS.md');
+  const errors = [];
+  const projectFiles = [];
+  if (existsSync(skillsDir)) walk(repositoryRoot, skillsDir, projectFiles);
+  projectFiles.sort();
+
+  const existingRelSet = new Set(projectFiles.map((file) => relative(repositoryRoot, file).split(sep).join('/')));
+
+  if (existsSync(agentsPath) && existsSync(skillsDir)) {
+    const agentsText = readFileSync(agentsPath, 'utf8');
+    const routedLinks = collectRoutedProjectSkillLinks(agentsText);
+    const seenRoutes = new Set();
+    for (const rel of routedLinks) {
+      if (seenRoutes.has(rel)) {
+        errors.push(`AGENTS.md: duplicate skill route "${rel}" in §3.1`);
+      } else {
+        seenRoutes.add(rel);
+      }
+      if (!existingRelSet.has(rel)) {
+        errors.push(`AGENTS.md: dangling skill route "${rel}" in §3.1`);
+      }
+    }
+    for (const rel of findUnroutedProjectSkills(repositoryRoot)) {
+      errors.push(`AGENTS.md: project skill "${rel}" is not routed in AGENTS.md`);
+    }
+  }
+
+  for (const file of projectFiles) {
+    const label = relative(repositoryRoot, file).split(sep).join('/');
+    const skillDirectory = dirname(file);
+    const parsed = parseFrontmatter(readFileSync(file, 'utf8'));
+    if (parsed.error === undefined) {
+      const description = parsed.fields.get('description');
+      if (typeof description === 'string' && description.trim().length > 0) {
+        if (description.length > PROJECT_SKILL_DESCRIPTION_MAX) {
+          errors.push(
+            `${label}: project skill description is ${description.length} characters, above the ${PROJECT_SKILL_DESCRIPTION_MAX} MECE limit`,
+          );
+        }
+        if (!NEGATIVE_BOUNDARY_PATTERN.test(description)) {
+          errors.push(
+            `${label}: project skill description must state an explicit exclusion boundary (e.g. "不用于" / "仅限")`,
+          );
+        }
+      }
+    }
+    const openaiPath = join(skillDirectory, 'agents', 'openai.yaml');
+    const openaiLabel = relative(repositoryRoot, openaiPath).split(sep).join('/');
+    if (!existsSync(openaiPath)) {
+      errors.push(`${label}: missing agents/openai.yaml`);
+      continue;
+    }
+    const fields = parseOpenAiYaml(readFileSync(openaiPath, 'utf8'));
+    const displayName = fields.get('interface.display_name') ?? '';
+    const shortDesc = fields.get('interface.short_description') ?? '';
+    const implicitPolicy = fields.get('policy.allow_implicit_invocation');
+    if (displayName.length === 0) {
+      errors.push(`${openaiLabel}: missing non-empty interface.display_name`);
+    }
+    if (shortDesc.length === 0) {
+      errors.push(`${openaiLabel}: missing non-empty interface.short_description`);
+    }
+    if (implicitPolicy !== 'true' && implicitPolicy !== 'false') {
+      errors.push(`${openaiLabel}: missing boolean policy.allow_implicit_invocation (true|false)`);
+    }
+  }
+
+  return { errors, counts: { projectSkills: projectFiles.length } };
+}
+
 export function checkSkills(root) {
   const repositoryRoot = resolve(root);
   const files = discoverSkills(repositoryRoot);
@@ -252,7 +389,8 @@ export function checkSkills(root) {
   const names = new Map();
   const rootInstructions = join(repositoryRoot, 'AGENTS.md');
   if (existsSync(rootInstructions)) {
-    checkInstructionReferences(repositoryRoot, rootInstructions, readFileSync(rootInstructions, 'utf8'), errors);
+    const agentsText = readFileSync(rootInstructions, 'utf8');
+    checkInstructionReferences(repositoryRoot, rootInstructions, agentsText, errors);
     const wrongCase = [];
     const agentSkills = join(repositoryRoot, '.agents', 'skills');
     if (existsSync(agentSkills)) collectWrongCaseSkillFiles(repositoryRoot, agentSkills, wrongCase);
@@ -261,6 +399,16 @@ export function checkSkills(root) {
     }
     for (const rel of findUnroutedProjectSkills(repositoryRoot)) {
       errors.push(`AGENTS.md: project skill "${rel}" is not routed in AGENTS.md`);
+    }
+    if (hasSkillRoutingHeading(agentsText)) {
+      const seenRoutes = new Set();
+      for (const rel of collectRoutedProjectSkillLinks(agentsText)) {
+        if (seenRoutes.has(rel)) {
+          errors.push(`AGENTS.md: duplicate skill route "${rel}" in §3.1`);
+        } else {
+          seenRoutes.add(rel);
+        }
+      }
     }
   }
   for (const file of files) {
@@ -307,8 +455,10 @@ export function checkSkills(root) {
 
 function main() {
   const root = resolve(process.argv[2] ?? process.cwd());
-  const { errors, counts } = checkSkills(root);
-  console.log(`skills: ${counts.skills} files`);
+  const base = checkSkills(root);
+  const mece = checkProjectSkillsMece(root);
+  const errors = [...new Set([...base.errors, ...mece.errors])];
+  console.log(`skills: ${base.counts.skills} files (project: ${mece.counts.projectSkills})`);
   for (const error of errors) console.error(`- ${error}`);
   if (errors.length > 0) {
     console.error(`skills: ${errors.length} error(s)`);

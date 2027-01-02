@@ -176,3 +176,17 @@ test('AC-1 入口策略常量是冻结对象：运行期改不动', () => {
   assert.equal(Object.isFrozen(INVOCATION), true);
   assert.deepEqual({ ...INVOCATION }, { modelInvocable: true, userInvocable: true });
 });
+
+test('AC-1 单一真源：clauses.json summary 与 issue-delivery/SKILL.md frontmatter description 完全一致', () => {
+  const index = JSON.parse(readFileSync(join(RESOURCE_BASE, 'clauses.json'), 'utf8'));
+  const [clause] = index.clauses;
+  const skillText = readFileSync(join(RESOURCE_BASE, clause.body), 'utf8');
+  const descMatch = /^description:[ \t]*(.+)$/mu.exec(skillText.split('\n---\n')[0]);
+  assert.ok(descMatch, 'issue-delivery/SKILL.md 必须声明 description');
+  const rawDesc = descMatch[1].trim();
+  const unquotedDesc = rawDesc.length >= 2
+    && ((rawDesc.startsWith('"') && rawDesc.endsWith('"')) || (rawDesc.startsWith("'") && rawDesc.endsWith("'")))
+    ? rawDesc.slice(1, -1)
+    : rawDesc;
+  assert.equal(clause.summary, unquotedDesc);
+});

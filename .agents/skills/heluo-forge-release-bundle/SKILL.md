@@ -1,16 +1,32 @@
 ---
 name: heluo-forge-release-bundle
-description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 Heluo Forge 企业员工包、桌面安装包和站点草稿资产。用于已批准的 tag 构建、草稿资产核对与失败运行恢复。
+description: 执行 Heluo Forge 发版切版与统一交付包构建：聚合 changelog.d/ 晋升 CHANGELOG.md、推送获准 v* tag、核对 release-bundle 工作流与草稿资产并恢复失败运行；不用于日常 PR 碎片或目标机运行态与 IAM 验收。
 ---
-# 企业 DSH 交付包制作
+
+# 企业 DSH 发版切版与交付包构建
 
 ## 何时使用
 
-正式员工包、桌面安装包与下载站草稿资产统一由 GitHub Actions 的 `release-bundle` 工作流在已批准的 `v*` tag 上生成（或在同一 tag 手动重跑）。产品只以带壳桌面应用发布：草稿不发布任何插件 tarball。
+正式版本切版与员工包、桌面安装包、下载站草稿资产构建由本技能统一承接：发版分支先聚合 `changelog.d/` 至 [CHANGELOG.md](../../../CHANGELOG.md)，再通过 GitHub Actions 的 `release-bundle` 工作流在已批准的 `v*` tag 上构建并核验草稿（或在同一 tag 手动重跑）。产品只以带壳桌面应用发布，草稿不发布任何插件 tarball。
 
 - 随包扩展列表与区域由 tag 检出里的 [deploy/build.json](../../../deploy/build.json) 决定；全部发布取值来自 `release-bundle` 环境的单 Secret `HELUO_RELEASE_CONFIG`（工作流经 `env-contract.mjs stage` 校验并写 `0600` 临时文件供构建读取，见[私有配置规范](../../../docs/engineering/env-and-private-config-conventions.md)）。
 - 研发套件当前以范围声明 `dsh-plugin-teamflow@^0.3.5`：构建不携带伴随包，首次受管安装仅离线登记待安装态，宿主启动后由 `PluginManager` 后台异步从 `common.packageSources.*` 企业源取包（[研发套件设计 §2.2](../../../docs/design/plugins/forge-engineering.md#22-伴随包teamflow) · [网络区域](../../../docs/architecture/network-zone.md)）。精确版本伴随包仅来自构建传入的 tgz 目录。
 - `download-site-eligible` 可进入内网下载站部署核验；含随包交付密钥的草稿标 `restricted-draft-only`。四份桌面回执的 `clientSecretEmbedded` / `secretEmbedded` 取自实际进安装包的暂存员工包清单（[内网下载站](../../../deploy/clients/README.md#内网下载站)）。
+
+## 切版前聚合 `CHANGELOG.md`
+
+仅在发版分支（`release/<版本号>`、`chore/release`、`chore/release/*` 或 `chore/release-*`）或带 `release` 标签的发版 PR 中修改 [CHANGELOG.md](../../../CHANGELOG.md)。常规正式版与主干 alpha 测试版继续直接在 `main` 晋升；当使用并行的 `alpha` 分支发布 `vX.Y.Z-alpha*` 测试版时，在 `alpha` 上晋升并遵循 [alpha-release-branch](../alpha-release-branch/SKILL.md)：
+
+1. 跑 `node --run check:changelog`，审阅 `changelog.d/` 全部碎片与 `## [Unreleased]`，排查重复、漏号或破坏性迁移说明。
+2. 撰写**一段**面向用户的连续中文摘要（禁列表/引用/标题，≥ 12 可见字符），说明可感知价值、交互改进与风险消除。
+3. 先 `--dry-run` 预览再晋升，并跑严格空碎片校验与提取校验（与 [release-bundle.yml](../../../.github/workflows/release-bundle.yml) 一致）：
+   ```sh
+   node scripts/changelog.mjs release --tag vX.Y.Z --summary "<单段中文价值摘要>" --dry-run
+   node scripts/changelog.mjs release --tag vX.Y.Z --summary "<单段中文价值摘要>"
+   node scripts/changelog.mjs check --require-empty-fragments
+   node scripts/changelog.mjs extract --tag vX.Y.Z --strict --json
+   ```
+4. 确认 `git status --short` 中已消费碎片已删、`changelog.d/README.md` 未改、`## [Unreleased]` 已空（详见 [CHANGELOG 联动](../../../CONTRIBUTING.md#41-changelog-与-release-notes-联动)）。
 
 ## 统一构建验收与恢复
 
@@ -18,29 +34,27 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 1. 刷新 `origin/main`（及发布 alpha 测试版时的 `origin/alpha`）并固定发版提交 SHA；核对该提交在对应受保护分支上的 `check.yml`（`push`）成功运行链接。正式/非 alpha 标签须可达自 `main`；`vX.Y.Z-alpha*` 测试标签也可从受保护的 `alpha` 分支发布，且 `main` 必须是 `alpha` 的祖先（门禁脚本：[check-release-tag-ancestry.mjs](../../../scripts/check-release-tag-ancestry.mjs)；分支同步与操作见 [alpha-release-branch](../alpha-release-branch/SKILL.md)）。
 2. 核对 GitHub `release-bundle` 环境仅允许 `v*` tag 及部署审批规则；核对 Secret 名 `HELUO_RELEASE_CONFIG` 存在（不读值），由管理员在仓库外副本执行 `node scripts/env-contract.mjs validate <文件>` 确认 `none refused`。
-3. **正式标签红线（正式 `vX.Y.Z` 必检）**：逐项核对全部内置默认启用功能满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的开箱即用与 UI 零困扰标准；不达标即停。
-4. 核对远端 tag 是否已存在；新 tag 获准后打附注 tag 并推送完整 refspec（附注 tag 取 `^{}` 行 SHA）。
-
-```sh
-git fetch origin refs/heads/main:refs/remotes/origin/main
-commit="$(git rev-parse 'refs/remotes/origin/main^{commit}')"
-gh run list --repo "$repo" --workflow check.yml --event push --branch main --commit "$commit" \
-  --json databaseId,headSha,status,conclusion,url
-gh secret list --repo "$repo" --env release-bundle --json name --jq '.[].name'
-gh api "repos/$repo/environments/release-bundle" \
-  --jq '{deployment_branch_policy, protection_rules: [.protection_rules[].type]}'
-gh api "repos/$repo/environments/release-bundle/deployment-branch-policies" \
-  --jq '.branch_policies[] | {name, type}'
-git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
-# 仅核对通过且获准创建新 tag 时执行
-git tag -a "$tag" "$commit" -m "$tag"
-git push origin "refs/tags/${tag}:refs/tags/${tag}"
-git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
-```
+3. 核对远端 tag 是否已存在；新 tag 获准后打附注 tag 并推送完整 refspec（附注 tag 取 `^{}` 行 SHA）：
+   ```sh
+   git fetch origin refs/heads/main:refs/remotes/origin/main
+   commit="$(git rev-parse 'refs/remotes/origin/main^{commit}')"
+   gh run list --repo "$repo" --workflow check.yml --event push --branch main --commit "$commit" \
+     --json databaseId,headSha,status,conclusion,url
+   gh secret list --repo "$repo" --env release-bundle --json name --jq '.[].name'
+   gh api "repos/$repo/environments/release-bundle" \
+     --jq '{deployment_branch_policy, protection_rules: [.protection_rules[].type]}'
+   gh api "repos/$repo/environments/release-bundle/deployment-branch-policies" \
+     --jq '.branch_policies[] | {name, type}'
+   git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
+   # 仅核对通过且获准创建新 tag 时执行
+   git tag -a "$tag" "$commit" -m "$tag"
+   git push origin "refs/tags/${tag}:refs/tags/${tag}"
+   git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
+   ```
 
 ### 核对工作流
 
-确认 `check.yml`（`push` 或同 tag 手动 `workflow_dispatch`）与 `release-bundle` 的 `headBranch`、`headSha` 均等于远端 tag 提交且 `conclusion: success`。逐个核对 `validate-release-note`、`build-employee-bundle`、`run-desktop-runtime-preparation`、四个桌面作业、`build-download-site` 与 `verify-draft-assets`（含人工审批节点，见[工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)）。
+确认 `check.yml`（`push` 或同 tag 手动 `workflow_dispatch`）与 `release-bundle` 的 `headBranch`、`headSha` 均等于远端 tag 提交且 `conclusion: success`。逐个核对 `validate-release-note`、`build-employee-bundle`、`run-desktop-runtime-preparation`、四个桌面作业、`build-download-site` 与 `verify-draft-assets`（含人工审批节点，见[工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)）：
 
 ```sh
 gh run list --repo "$repo" --workflow check.yml --branch "$tag" --commit "$commit" \
@@ -53,7 +67,7 @@ gh run view "$run_id" --repo "$repo" --json workflowName,headBranch,headSha,even
 
 ### 核对草稿与资产
 
-草稿终检由 `scripts/verify-draft-release.mjs` 执行（绑定 Release ID、tag、`draft: true`、`CHANGELOG.md` 严格提取正文摘要、`heluo-forge-release-manifest.json`、四件桌面包及其 `.receipt.json`、Windows blockmap、无插件 tarball、站点 ZIP 与回执、以及核验前后二次快照一致）。本地复跑前须先切到 tag 对应提交 `$commit`（否则报 `SOURCE_CHECKOUT_MISMATCH`），`$repo`/`$tag`/`$commit`/`$run_id`/`$evidence_dir` 均取自本次发布运行：
+草稿终检由 `scripts/verify-draft-release.mjs` 执行（绑定 Release ID、tag、`draft: true`、`CHANGELOG.md` 严格提取正文摘要、`heluo-forge-release-manifest.json`、四件桌面包及其 `.receipt.json`、Windows blockmap、无插件 tarball、站点 ZIP 与回执、以及核验前后二次快照一致）。本地复跑前须先切到 tag 对应提交 `$commit`（否则报 `SOURCE_CHECKOUT_MISMATCH`）：
 
 ```sh
 git checkout --detach "$commit"
@@ -66,7 +80,7 @@ GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
 
 有取件权限时在受控临时目录解压站点 ZIP 跑 `sha256sum -c SHA256SUMS`，并在仅验收人员可达的本地静态服务按 `/heluo-forge/` 核对下载页与站点回执（[下载核对步骤](../../../deploy/clients/README.md#部署与回退步骤目标内网待验)）。
 
-**禁止人工改写草稿正文**（否则触发 `RELEASE_NOTES_MISMATCH`）；更新说明须改 `CHANGELOG.md` 并重跑构建。获准仅修改草稿标题时，先经 `gh api "repos/$repo/releases" --jq '.[] | select(.draft and .tag_name==$t) | .id'` 定位 `$release_id` 并保存快照、核对 `draft: true` / `published_at: null`，请求显式带 `tag_name` 与 `draft: true`（**不要携带 `body`**；若确需按 tag 复写正文，须先用 `node scripts/changelog.mjs extract --tag "$tag" --strict --output "$notes"` 生成 `$notes` 再传 `--field body=@"$notes"`），写完立即以同一 ID 回读对比并重验远端 tag；不符或结果不明时停止后续写入：
+**禁止人工改写草稿正文**（否则触发 `RELEASE_NOTES_MISMATCH`），在 GitHub Releases 点击 Publish 时**禁止点击 “Generate release notes” 覆盖 Draft 正文**；更新说明须改 `CHANGELOG.md` 并重跑构建。获准仅修改草稿标题时，先定位 `$release_id` 并保存快照、核对 `draft: true` / `published_at: null`，请求显式带 `tag_name` 与 `draft: true`（**不要携带 `body`**；若确需按 tag 复写正文，须先用 `node scripts/changelog.mjs extract --tag "$tag" --strict --output "$notes"` 生成 `$notes` 再传 `--field body=@"$notes"`），写完立即以同一 ID 回读对比并重验远端 tag：
 
 ```sh
 git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"
@@ -82,23 +96,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ### 核对 macOS 安装与首启
 
-1. 在 Apple Silicon 测试机核对 DMG 文件名、大小、完整 SHA-256（`shasum -a 256 "$dmg"`）与回执；挂载后拖入「应用程序」、弹出映像再启动。
-2. 单独记录 Gatekeeper 首开提示与放行结果；被终端策略拦截记 `BLOCKED` 并停，保持系统安全设置不变。
-3. 在全新测试用户/隔离数据目录观察首启至打开工作区。遇「等待企业网络」记 `BLOCKED` 与脱敏诊断；遇 `FIRST_RUN_FAILED` 保留现场与维护锁按原因定位。版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
-
-### 核对覆盖换版与旧版清理
-
-1. 完全退出旧 App 与 Host、停本轮保活任务并确认端口释放（只停确认属于本次验收的进程）。
-2. 覆盖前确认底座及已装研发套件有可核验回滚归档；旧归档在 App 内时按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)确认保留路径，或先执行 `node scripts/init-enterprise-plugin.mjs --prepare-desktop-rollback --profile heluo-desktop --maintenance --json`（目标机用 `ELECTRON_RUN_AS_NODE=1 <app-bin> <安装器路径> ...`）确认返回 `desktop-rollback-prepared`。会移除唯一归档时停止覆盖。
-3. 替换新制品、完成首启与所需凭据预置，核对账号/设置/数据及 IAM 与模型验收后再清理旧 App。遇 `ROLLBACK_UNAVAILABLE` 或回退未确认时保持目标 Host 停止并保留现场、回执、日志与维护锁。
-
-### 核对 IAM 登录与 AI 服务
-
-1. 模拟验收按[目标机验证](../../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)准备；企业验收用获授权测试账号与默认安装目录。
-   - **Linux DEB**：用 `dpkg-deb --contents "$deb"` 核对 `secrets/` 与清单一致且回执密钥标记匹配员工 ZIP；DEB 密文归系统包管理，首启入库后保留原处（[Linux DEB 静态 hosts 验收](../../../packages/forge-core-iam/docs/local-mock-testing.md#linux-deb-静态-hosts-验收)）。其他平台获准内嵌密钥的制品须核对入库与源文件删除。
-   - 未随包携带的机密客户端密钥，在首次登录前由管理员按[终端预置命令](references/sop.md#2-终端管理员预置与轮换)预置。
-2. 从员工入口登录并保存个人凭证，核对模型目录、选中受准入模型并发一条测试消息（未带凭证的 `/v1/models` 401 仅证明网关可达）。
-3. 分别记录工作台、IAM、模型目录与首条回复结论（mock 与企业实测分开留证），正式 `vX.Y.Z` 终验须逐项过开箱即用与 UI 零困扰红线。
+草稿资产核对通过后，目标机三端安装（含 macOS DMG Gatekeeper 与首启、Linux DEB 与 Windows NSIS）、覆盖换版/回滚归档准备以及真实或模拟 IAM 登录与模型对话验收统一交接 [verify-app-regressions](../verify-app-regressions/SKILL.md) 及其[成品与桌面联调](../verify-app-regressions/references/installed-app-testing.md)执行留证，本技能不重复展开终端实测细则。
 
 ### 恢复失败运行
 
@@ -113,7 +111,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ## 不可让步的边界
 
-- 正式 `vX.Y.Z` 内置默认启用功能须满足开箱即用与 UI 零困扰红线；不达标者严禁默认启用或正式发布。
+- 正式 `vX.Y.Z` 切版与发包前须确认全部内置默认启用功能满足 [AGENTS.md §1](../../../AGENTS.md#1-工程定位与边界) 的开箱即用与 UI 零困扰红线；不达标即停。
 - 统一构建只读单 Secret `HELUO_RELEASE_CONFIG`，不读仓库变量或逐键 Secret。随包密钥仅含密文（`0600`）；解密材料随安装器分发，含密钥制品**仅经获准且按收件人授权渠道分发，不上无认证下载站**。
 - 官方 DSH 宿主原样使用，不重签、不公证、不修改官方载荷。
 - 企业地址默认 HTTPS；确需内网 HTTP 须先说明明文风险并获明确确认后才写 `plugin.iam.allowInsecureHttp=true`。桌面更新源独立控制，同理确认后才写 `common.desktop.allowInsecureHttp=true`（不验签时留空 `common.desktop.publicKey`；当前企业内网更新源按已批准裁决采用 `http://` 且不验签）。

@@ -1,3 +1,5 @@
 interface:
-  display_name: "Heluo Forge PR 与 CI 交付"
-  short_description: "准备用于 Heluo Forge 合并的 PR，核对签名、CI 和评审证据"
+  display_name: "Heluo Forge 变更碎片与 PR 交付"
+  short_description: "编写 changelog.d 碎片、执行验签门禁并准备或更新同仓 PR"
+policy:
+  allow_implicit_invocation: true

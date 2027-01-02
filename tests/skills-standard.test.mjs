@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkSkills, findUnroutedProjectSkills } from '../scripts/check-skills.mjs';
+import { checkProjectSkillsMece, checkSkills, findUnroutedProjectSkills } from '../scripts/check-skills.mjs';
 import { assembleEnterpriseSkills, loadClausePack } from '../packages/forge-engineering-bundle/src/skills.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -284,23 +284,37 @@ test('AGENTS.md, forge-ui README and project skills maintain bidirectional UI fr
   assert.match(forgeUiReadme, /\(\.\.\/\.\.\/AGENTS\.md#32-专项规范深潜入口\)/u);
   assert.match(forgeUiReadme, /\(\.\.\/\.\.\/AGENTS\.md#5-dsh-插件高阶规范\)/u);
 
-  const routedSkills = [
-    'plan-forge-change',
-    'add-forge-plugin',
-    'implement-forge-integration',
-    'review-forge-pr',
-  ];
-  for (const skill of routedSkills) {
-    const skillDir = join(repoRoot, '.agents/skills', skill);
-    const content = readFileSync(join(skillDir, 'SKILL.md'), 'utf8');
-    for (const rel of [
+  const skillRequiredLinks = {
+    'plan-forge-change': [
+      '../../../docs/design/plugin-ui-framework.md',
+      '../../../AGENTS.md#32-专项规范深潜入口',
+    ],
+    'add-forge-plugin': [
+      '../../../docs/design/plugin-ui-framework.md',
+      '../../../packages/forge-ui/README.md',
+      '../../../scripts/lib/ui-registry.mjs',
+      '../../../AGENTS.md#32-专项规范深潜入口',
+    ],
+    'implement-forge-integration': [
+      '../../../docs/design/plugin-ui-framework.md',
+      '../../../packages/forge-ui/README.md',
+      '../../../scripts/lib/ui-registry.mjs',
+      '../../../AGENTS.md#32-专项规范深潜入口',
+    ],
+    'review-forge-pr': [
       '../../../docs/design/plugin-ui-framework.md',
       '../../../docs/design/ui-design-guidelines.md',
       '../../../packages/forge-ui/README.md',
       '../../../scripts/lib/ui-registry.mjs',
-    ]) {
+    ],
+  };
+  for (const [skill, links] of Object.entries(skillRequiredLinks)) {
+    const skillDir = join(repoRoot, '.agents/skills', skill);
+    const content = readFileSync(join(skillDir, 'SKILL.md'), 'utf8');
+    for (const rel of links) {
       assert.ok(content.includes(`(${rel})`), `${skill}/SKILL.md missing link to ${rel}`);
-      assert.ok(existsSync(resolve(skillDir, rel)), `missing target referenced by ${skill}: ${rel}`);
+      const targetPath = rel.split('#')[0];
+      assert.ok(existsSync(resolve(skillDir, targetPath)), `missing target referenced by ${skill}: ${rel}`);
     }
   }
 
@@ -391,4 +405,64 @@ test('checkSkills enforces AGENTS.md routing for every project skill including n
   const { errors } = checkSkills(root);
   assert.ok(errors.some((e) => e.includes('orphan-skill/SKILL.md') && e.includes('not routed')));
   assert.ok(errors.some((e) => e.includes('group/nested-skill/SKILL.md') && e.includes('not routed')));
+});
+
+test('parseFrontmatter rejects unquoted ": " in scalar values while accepting quoted scalars and URLs', async () => {
+  const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
+  const unquotedColon = '---\nname: demo\ndescription: 4-stage workflow: clarify scope\n---\n# Demo\n';
+  assert.match(parseFrontmatter(unquotedColon).error ?? '', /unquoted ": "/u);
+  assert.match(parseFrontmatter(unquotedColon, { allowBlockScalars: true }).error ?? '', /unquoted ": "/u);
+
+  const quotedColon = '---\nname: demo\ndescription: "4-stage workflow: clarify scope"\n---\n# Demo\n';
+  assert.equal(parseFrontmatter(quotedColon).error, undefined);
+  assert.equal(parseFrontmatter(quotedColon).fields.get('description'), '4-stage workflow: clarify scope');
+
+  const urlScalar = '---\nname: demo\ndescription: Check https://corp.example/docs for details.\n---\n# Demo\n';
+  assert.equal(parseFrontmatter(urlScalar).error, undefined);
+});
+
+test('checkProjectSkillsMece validates the repository MECE skill suite and catches violations', (t) => {
+  const repoResult = checkProjectSkillsMece(repoRoot);
+  assert.deepEqual(repoResult.errors, []);
+  assert.equal(repoResult.counts.projectSkills, 11);
+
+  const root = tempRoot(t, 'forge-skill-mece-');
+  put(root, 'AGENTS.md', [
+    '# AGENTS',
+    '',
+    '### 3.1 项目技能路由',
+    '',
+    '[a](.agents/skills/good-skill/SKILL.md)',
+    '[a-dup](.agents/skills/good-skill/SKILL.md)',
+    '[b](.agents/skills/bad-desc/SKILL.md)',
+    '[c](.agents/skills/no-openai/SKILL.md)',
+    '[d](.agents/skills/bad-policy/SKILL.md)',
+    '',
+  ].join('\n'));
+  writeSkill(root, { directory: 'good-skill', description: '用于演示任务；不用于其他场景。' });
+  put(
+    root,
+    '.agents/skills/good-skill/agents/openai.yaml',
+    'interface:\n  display_name: "好技能"\n  short_description: "演示用"\npolicy:\n  allow_implicit_invocation: true\n',
+  );
+  writeSkill(root, { directory: 'bad-desc', description: `${'长'.repeat(205)}` });
+  put(
+    root,
+    '.agents/skills/bad-desc/agents/openai.yaml',
+    'interface:\n  display_name: "超长"\n  short_description: "演示用"\npolicy:\n  allow_implicit_invocation: false\n',
+  );
+  writeSkill(root, { directory: 'no-openai', description: '用于演示任务；不用于其他场景。' });
+  writeSkill(root, { directory: 'bad-policy', description: '用于演示任务；不用于其他场景。' });
+  put(
+    root,
+    '.agents/skills/bad-policy/agents/openai.yaml',
+    'interface:\n  display_name: "缺策略"\n  short_description: "演示用"\n',
+  );
+
+  const { errors } = checkProjectSkillsMece(root);
+  assert.ok(errors.some((e) => e.includes('duplicate skill route ".agents/skills/good-skill/SKILL.md"')));
+  assert.ok(errors.some((e) => e.includes('bad-desc/SKILL.md') && e.includes('above the 200 MECE limit')));
+  assert.ok(errors.some((e) => e.includes('bad-desc/SKILL.md') && e.includes('explicit exclusion boundary')));
+  assert.ok(errors.some((e) => e.includes('no-openai/SKILL.md') && e.includes('missing agents/openai.yaml')));
+  assert.ok(errors.some((e) => e.includes('bad-policy/agents/openai.yaml') && e.includes('allow_implicit_invocation')));
 });

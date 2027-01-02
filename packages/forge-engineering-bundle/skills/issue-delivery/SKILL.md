@@ -1,6 +1,6 @@
 ---
 name: issue-delivery
-description: 把用户选定的 Issue 变成可追溯的待验收交付：核验唯一变更、唯一仓库与要求版本，交给原生 Teamflow 执行，并给出证据边界与来源分层。任务出现 issue-delivery、走 issue 交付流程或把 Issue 跑完交付时使用。
+description: "在小原 Work 内将选定 Issue 转为可追溯待验收交付：只读核验变更、仓库与版本后交接原生 Teamflow；命中 issue-delivery 时使用，不用于普通查询或手动改码提交。"
 ---
 # 单 Issue 可信待验收交付
 

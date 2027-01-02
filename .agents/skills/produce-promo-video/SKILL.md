@@ -1,6 +1,6 @@
 ---
 name: produce-promo-video
-description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖选题与分镜脚本创作、防呆板叙事与去 AI 味质感打磨、Google Vids 电影级空镜提示词生成（人工交接点）、双声线配音与毫秒级音画字幕对齐、HyperFrames/Pillow 真实桌面 UI 精绘、Apple Silicon GPU 加速压制与双母带 QA 验收；不用于纯文字文案润色或非视频类设计任务。
+description: 端到端制作小原 Work 系列 16:9 宣传片：覆盖分镜脚本、Google Vids 空镜提示词交接、配音字幕对齐、HyperFrames/Pillow UI 精绘与双母带 QA 验收；不用于纯文字文案润色、产品 UI 设计或常规研发任务。
 ---
 
 # 小原 Work 系列宣传片端到端制作
