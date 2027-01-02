@@ -10,7 +10,7 @@
  * writes only the `firstRun` and `cli` groups of the state.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { isAbsolute, join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -610,6 +610,28 @@ export function createFirstRunController({ electron, options, context, log, now,
         if (context.lifecycle.quitting) return;
       }
     }
+    // A profile the build pre-assembled for exactly this package and host goes in
+    // place before the installer runs, so the installer finds the base installed.
+    // Only where no profile is: an existing one keeps its own state. Without a
+    // template, or when it cannot be put in place, the first run installs as before.
+    const templateStart = performance.now();
+    const template = typeof profileDir === 'string' && profileDir !== ''
+      && lstatSync(profileDir, { throwIfNoEntry: false }) === undefined
+      && typeof options.stageProfileTemplate === 'function'
+      ? await options.stageProfileTemplate({ manifestDigest: assets.manifestDigest, dshVersion: options.dshVersion, profile })
+      : null;
+    // A build that shipped no template leaves the record as it was.
+    if (template !== null && template.status !== 'absent') {
+      shellTimings.template = Math.round(performance.now() - templateStart);
+      // The store is a path on this machine: handed to the installer, never written to the log.
+      const { status, storeDir, ...detail } = template;
+      if (status === 'staged') log.info('first-run.template', { status, ...detail });
+      else log[status === 'failed' ? 'warn' : 'info']('first-run.template', { status, ...detail });
+    }
+    if (context.lifecycle.quitting) return;
+    // The store named while putting the template in place is the one the profile
+    // records: handed over, the installer's own preflight sees it consistent.
+    const storeForInstaller = template?.status === 'staged' ? template.storeDir : pnpmStore;
     // The installer is about to change the profile: any check made before it is spent.
     pendingPath = null;
     bridge.dropWorkspaceVerification();
@@ -621,7 +643,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec,
       ...(typeof options.toolExec === 'function' ? { toolExec: options.toolExec } : {}),
       ...(typeof mailFetchImpl === 'function' ? { mailFetchImpl } : {}),
-      profile, profileDir, dsh: embeddedCommand, pnpmStore,
+      profile, profileDir, dsh: embeddedCommand, pnpmStore: storeForInstaller,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),
       networkZone: context.firstRun.selectedNetworkZone,

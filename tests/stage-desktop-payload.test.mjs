@@ -1139,8 +1139,11 @@ test('反向：本暂存器不再接 pnpm 制品——参数解析把 pnpm 的�
     lock: undefined,
     maxDshBytes: 1024,
     maxDshFiles: 50,
+    profileTemplate: false,
     json: true,
   });
+  // The pre-assembled profile is asked for explicitly; it is never made by default.
+  assert.equal(parseArguments(['--output', 'x', '--dsh-tgz', 'x.tgz', '--profile-template']).profileTemplate, true);
   for (const bad of [['--target', 'solaris-x64'], ['--max-dsh-bytes', '0'], ['--max-dsh-bytes', '-1'], ['--max-dsh-files', 'abc']]) {
     assert.throws(() => parseArguments(['--output', 'x', '--dsh-tgz', 'x.tgz', ...bad]), refused('BAD_ARGUMENT'));
   }

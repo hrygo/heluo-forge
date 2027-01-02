@@ -2052,3 +2052,79 @@ test('startup CLI failure with a prior registration falls back to a non-blocking
   // Clicking "立即修复" invoked a second repairCli attempt.
   await until(() => repairCalls === 2, 'repair triggered from fallback dialog');
 });
+
+test('a profile the build pre-assembled is put in place before the installer, and the store it named is the one handed over', async (t) => {
+  const order = [];
+  const staged = [];
+  const installs = [];
+  const profileDir = join(temp(t), 'dsh-home', 'profiles', 'web');
+  const fx = world(t, {
+    profileDir,
+    dshVersion: '0.3.0-rc.2',
+    stageProfileTemplate: async (input) => {
+      order.push('template');
+      staged.push(input);
+      mkdirSync(profileDir, { recursive: true });
+      return { status: 'staged', ms: 2, files: 12, links: 0, storeDir: '/dsh/store/v11' };
+    },
+    loadInstaller: () => ({
+      runInit: async (input) => {
+        order.push('installer');
+        installs.push({ input, profileInPlace: existsSync(profileDir) });
+        fx.pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'already-installed' } };
+      },
+      CAPABILITIES: ['pnpm-from-host', 'pnpm-store'],
+    }),
+    // The shell's own probe met no profile when it looked; the template's store is what there is.
+    pnpmStore: async () => null,
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(order, ['template', 'installer']);
+  assert.equal(staged.length, 1);
+  assert.equal(staged[0].profile, 'web');
+  assert.equal(staged[0].dshVersion, '0.3.0-rc.2');
+  assert.equal(staged[0].manifestDigest, identifyEmployeePackage({ candidates: [fx.pkg.directory] }).manifestDigest);
+  assert.equal(installs[0].profileInPlace, true, 'the installer finds the profile where it looks for it');
+  const at = installs[0].input.argv.indexOf('--pnpm-store');
+  assert.ok(at !== -1 && installs[0].input.argv[at + 1] === '/dsh/store/v11', 'the store the template recorded reaches the installer');
+  const told = toldOf(fx, 'first-run.template');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].includes('/dsh/store'), false, 'the store is a path on this machine and stays out of the log');
+});
+
+test('a template that cannot be put in place changes nothing, and an existing profile is never replaced', async (t) => {
+  const attempted = [];
+  const failed = world(t, {
+    profileDir: join(temp(t), 'dsh-home', 'profiles', 'web'),
+    stageProfileTemplate: async () => ({ status: 'failed', code: 'PROFILE_TEMPLATE_STORE_UNKNOWN', ms: 1 }),
+    pnpmStore: async () => null,
+    loadInstaller: () => ({
+      runInit: async (input) => {
+        attempted.push(input);
+        failed.pkg.consumeSecret();
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+      CAPABILITIES: ['pnpm-from-host', 'pnpm-store'],
+    }),
+  });
+  assert.equal((await failed.shell.outcome).started, true);
+  assert.equal(attempted.length, 1, 'the installer runs once, as before');
+  assert.equal(attempted[0].argv.includes('--pnpm-store'), false, 'a store nobody named is handed to nobody');
+  assert.ok(toldOf(failed, 'first-run.template').some((line) => line.includes('failed')));
+
+  const kept = [];
+  const profileDir = join(temp(t), 'dsh-home', 'profiles', 'web');
+  mkdirSync(profileDir, { recursive: true });
+  const existing = world(t, {
+    profileDir,
+    stageProfileTemplate: async () => {
+      kept.push('asked');
+      return { status: 'staged', ms: 1, files: 1, links: 0, storeDir: '/dsh/store/v11' };
+    },
+  });
+  assert.equal((await existing.shell.outcome).started, true);
+  assert.equal(kept.length, 0, 'a profile that is already there is not a template’s to replace');
+  assert.equal(existsSync(profileDir), true);
+  assert.equal(toldOf(existing, 'first-run.template').length, 0);
+});
