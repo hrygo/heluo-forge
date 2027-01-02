@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import {
   computeToolMetrics,
@@ -14,6 +15,9 @@ import {
   scheduleTagForAccount,
   upsertBriefingSchedule,
 } from '../../src/domain/briefing-schedule.mjs';
+import { createPriorityRule } from '../../src/domain/priority-rules.mjs';
+import { createCustomTemplate } from '../../src/domain/templates.mjs';
+import { createTodo } from '../../src/domain/todos.mjs';
 import { describeResidentContext } from '../../src/resident-context.mjs';
 import { ensureAccountBinding, openMailDatabase } from '../../src/store/sqlite.mjs';
 import { buildMailTools } from '../../src/tools.mjs';
@@ -340,4 +344,219 @@ test('EGM Wave D: useUndoCountdown ticks, fires onExpire once, and clears interv
     globalThis.window = prevWindow;
     globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
   }
+});
+
+test('Live-host regression: forge_mail_query(today/briefing/knowledge) filters DLP hard markers from ALL nested fields and briefingSummary counts', async () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    const email = addr('alice');
+    const accountId = 'acct_dlp_full';
+    const nowIso = '2027-01-02T01:30:00.000Z';
+    const nowMs = Date.parse('2027-01-02T02:30:00.000Z');
+    ensureAccountBinding(db, {
+      accountId,
+      employeeScope: 'https://iam.corp.example:emp-dlp-full',
+      mailboxEmail: email,
+      nowIso,
+    });
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES (?, '1', '收件箱', 'inbox', 2, ?)`,
+    ).run(accountId, nowIso);
+    const insertMsg = db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction, is_read,
+         spam_state, spam_source, spam_rule_version, from_name, from_addr, to_json, cc_json,
+         subject, sent_at, received_at, snippet, body_text, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, ?, ?, ?, '1', 'inbound', 0, 'clean', 'folder_role', 'v1', '发送人', ?, ?, '[]', ?, ?, ?, ?, ?, '{}', ?)`,
+    );
+    const toJson = JSON.stringify([{ name: 'Alice', email }]);
+    insertMsg.run(accountId, 'msg_clean_1', 1, 'sm_1', addr('lin'), toJson, '季度预算评审', nowIso, nowIso, '请于周五前评审。', '请于周五前评审。', nowIso);
+    insertMsg.run(accountId, 'msg_dlp_1', 2, 'sm_2', addr('risk'), toJson, '涉密测试 PROBE_DLP_HARD_MARKER', nowIso, nowIso, '包含 PROBE_DLP_HARD_MARKER 摘要', '包含 PROBE_DLP_HARD_MARKER 正文', nowIso);
+    db.prepare(
+      `INSERT INTO mail_triage (account_id, message_id, priority, priority_source, triage_state, updated_at)
+       VALUES (?, 'msg_clean_1', 'P0', 'system_direct', 'open', ?),
+              (?, 'msg_dlp_1', 'P0', 'system_direct', 'open', ?)`,
+    ).run(accountId, nowIso, accountId, nowIso);
+
+    createTodo(db, {
+      accountId,
+      title: '清理 PROBE_DLP_HARD_MARKER 待办',
+      priority: 'high',
+      dueDate: '2027-01-02',
+      clock: () => nowMs,
+    });
+    createTodo(db, {
+      accountId,
+      title: '核对预算测算报告',
+      priority: 'normal',
+      dueDate: '2027-01-02',
+      clock: () => nowMs,
+    });
+    createPriorityRule(db, {
+      accountId,
+      mode: 'watch',
+      targetPriority: 'P1',
+      label: '规则 PROBE_DLP_HARD_MARKER',
+      match: { fromDomains: ['corp.example'] },
+      clock: () => nowMs,
+    });
+    createCustomTemplate(db, {
+      accountId,
+      name: '普通回复模板',
+      bodyTemplate: '含 PROBE_DLP_HARD_MARKER 的模板正文',
+      clock: () => nowMs,
+    });
+
+    const tools = buildMailTools({
+      db,
+      resolveIdentity: () => ({
+        ok: true,
+        iamIssuer: 'https://iam.corp.example',
+        iamSubject: 'emp-dlp-full',
+        canonicalEmail: email,
+        accountId,
+      }),
+      authController: { getAuthSnapshot: () => ({ state: 'connected', email }) },
+      getPolicy: () => ({
+        contentScanInfo: () => ({
+          schema: 'heluo.policy.content-scan.v1',
+          state: 'verified',
+          ruleSetVersion: 'sha256:' + 'c'.repeat(64),
+          maxPayloadBytes: 262144,
+        }),
+        scanContent: (req) => {
+          const text = JSON.stringify(req ?? '');
+          return {
+            schema: 'heluo.policy.content-scan.v1',
+            state: 'verified',
+            ruleSetVersion: 'sha256:' + 'c'.repeat(64),
+            maxPayloadBytes: 262144,
+            findings: [],
+            hard: text.includes('PROBE_DLP_HARD_MARKER') ? [{ ruleId: 'R-HARD' }] : [],
+            confirm: [],
+            soft: [],
+            skipped: [],
+            truncated: false,
+          };
+        },
+      }),
+      getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+      ensureBinding: () => accountId,
+      clock: () => nowMs,
+    });
+    const queryTool = tools.find((t) => t.name === 'forge_mail_query');
+
+    const todayOut = await queryTool.execute({ view: 'today' });
+    assert.equal(todayOut.ok, true);
+    assert.equal(hasUndefined(todayOut), false);
+    assert.equal(JSON.stringify(todayOut).includes('PROBE_DLP_HARD_MARKER'), false, 'today view must not leak DLP hard marker in any nested field');
+    assert.equal(todayOut.focusMessages.length, 1);
+    assert.equal(todayOut.views.today.focusMessages.length, 1);
+    assert.equal(todayOut.briefingSummary.counts.total, 1, 'today briefingSummary must exclude DLP-blocked message from counts');
+    assert.equal(todayOut.dueTodos.length, 1);
+
+    const briefingOut = await queryTool.execute({ view: 'briefing', sinceHours: 24 });
+    assert.equal(briefingOut.ok, true);
+    assert.equal(hasUndefined(briefingOut), false);
+    assert.equal(JSON.stringify(briefingOut).includes('PROBE_DLP_HARD_MARKER'), false, 'briefing view must not leak DLP hard marker');
+    assert.equal(briefingOut.counts.total, 1);
+
+    const knowledgeOut = await queryTool.execute({ view: 'knowledge', includeTemplates: true });
+    assert.equal(knowledgeOut.ok, true);
+    assert.equal(hasUndefined(knowledgeOut), false);
+    assert.equal(JSON.stringify(knowledgeOut).includes('PROBE_DLP_HARD_MARKER'), false, 'knowledge view must not leak DLP hard marker in rules or templates');
+  } finally {
+    db.close();
+  }
+});
+
+test('Live-host regression: embeddedChatBridge.retainSession requests conversation facet so live chat stream projects in MailEmbeddedChatPane', async () => {
+  const clientFile = resolve(PKG_ROOT, 'lib/client.js');
+  const source = readFileSync(clientFile, 'utf8');
+  let captured = null;
+  const noop = () => {};
+  const sandbox = {
+    window: {
+      addEventListener: noop,
+      removeEventListener: noop,
+      __ModuleLoader__: { load(def) { captured = def; } },
+    },
+    document: {
+      hidden: false,
+      head: { appendChild: noop },
+      querySelector: () => null,
+      createElement: () => ({ dataset: {}, textContent: '', remove: noop }),
+      addEventListener: noop,
+      removeEventListener: noop,
+    },
+    console: { log: noop, warn: noop, error: noop, info: noop, debug: noop },
+    setTimeout: () => 1,
+    clearTimeout: noop,
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ visible: true, reachable: true, reason: 'ok' }),
+    }),
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(source, sandbox, { filename: clientFile });
+  assert.ok(captured);
+
+  const reactStub = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children };
+    },
+    Fragment: 'Fragment',
+    Component: class Component {},
+    memo: (c) => c,
+    forwardRef: (c) => c,
+    useState: (init) => [typeof init === 'function' ? init() : init, noop],
+    useEffect: noop,
+    useRef: (init) => ({ current: init }),
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useId: () => 'id',
+  };
+  const exported = captured.factory((name) => {
+    if (name === 'react') return reactStub;
+    throw new Error(`unexpected require: ${name}`);
+  });
+
+  const retainCalls = [];
+  let mainComponent = null;
+  const slots = {
+    inject(_name, factory) { return factory(); },
+    register(opts, comp) {
+      if (opts?.name === 'main') mainComponent = comp;
+      return noop;
+    },
+  };
+  const sessions = {
+    retain(sid, opts) {
+      retainCalls.push({ sid, opts });
+      return { sessionId: sid, release: noop };
+    },
+  };
+  const scope = { slots, sessions, conversation: {} };
+  const ctx = {
+    slots,
+    get: (name) => scope[name],
+    inject(deps, cb) {
+      if (deps.every((d) => scope[d])) cb(scope);
+    },
+    effect: noop,
+  };
+  exported.apply(ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(mainComponent, 'main slot component must be registered');
+  const tree = mainComponent({ active: true });
+  const appEl = tree.children[0];
+  const bridge = appEl?.props?.embeddedChatBridge;
+  assert.ok(bridge && typeof bridge.retainSession === 'function', 'embeddedChatBridge.retainSession must be provided to App');
+
+  bridge.retainSession('sess_embedded_1');
+  assert.deepEqual(JSON.parse(JSON.stringify(retainCalls)), [
+    { sid: 'sess_embedded_1', opts: { source: 'forgeMail', facets: { conversation: true } } },
+  ]);
 });

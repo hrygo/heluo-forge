@@ -6,8 +6,8 @@
 
 ## 固定代码基线
 
-- **验证日期**：2027-01-01
-- **分支与基线**：`fix/1311-mail-egm-waves`（基线 `origin/alpha 38d58d43a`，含 EGM 双向审查整改 Wave A `baa51690e`、Wave B `6cef78e48`、Wave D `e0777c248` 与 Wave C 文档/Stitch 同步）
+- **验证日期**：2027-01-02
+- **分支与基线**：`fix/1311-live-host-egm-followup`（基线 `origin/alpha 2947fb25a` / `v0.4.0-alpha-2`，承接 PR `#1487` Wave A–D 整改与本次隔离活宿主复验修复）
 - **锁定宿主基线**：`.dsh-version = 0.4.0-rc.2`；Node `v24.22.3`（验证环境含 Node `v26.12.1` 单测兼容）
 - **数据模型与设计令牌**：SQLite `schema_version = 14`（33 张常规 `STRICT` 表 + `mail_message_fts` 及其 5 张影子表 + 26 条索引）；`LIVE_DSW_TOKENS.size = 61`（`@heluo/forge-ui/src/tokens.mjs` 边框极性 `l1..l4` 已对齐实机 `0.4.0-rc.2` `app.asar`）；**2 个合并只读原生工具**（`forge_mail_query`、`forge_mail_read_context`，`paramUniquenessRatio = 1.0`）；默认工作区显示名「小原邮件工作区」（目录 slug 保留 `xiaoyuan-mail-ws`，默认 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`）
 - **启用状态区分**：`alpha` 分支 `deploy/build.json` 中 `forge-plugin-mail` 保持默认启用以支持内部验证；**正式 `vX.Y.Z` 发版仍受下方 Go/No-Go 门禁阻断**
@@ -17,7 +17,7 @@
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 邮件插件生成物与类型检查 | `node --run check:mail` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 邮件插件全量单测/集成/契约测试 | `node --test packages/forge-plugin-mail/test/{unit,integration,contract}/*.test.mjs` | `340/340` 通过（`0` 失败，`0` 跳过） | 含 Wave A/B/D 专项回归（`egm-wave-a-regressions`、`egm-wave-b-regressions`、`egm-wave-d-regressions`）、F1–F8、资源协议、本机优先存储、附件默认折叠、`officeKit` 与 Stitch 对齐回归 |
+| 邮件插件全量单测/集成/契约测试 | `node --test packages/forge-plugin-mail/test/{unit,integration,contract}/*.test.mjs` | `342/342` 通过（`0` 失败，`0` 跳过） | 含 Wave A/B/D 及活宿主复验新增回归（`forge_mail_query` 全字段 DLP 与 `embeddedChatBridge.retainSession` `facets: { conversation: true }`）、F1–F8、资源协议、本机优先存储、附件默认折叠、`officeKit` 与 Stitch 对齐回归 |
 | 常驻上下文 FinOps 门禁与黄金回归 | `node scripts/check-resident-context.mjs && node --test tests/resident-context-gate.test.mjs tests/resident-context-golden.test.mjs` | `51/51` 通过；`office=6732 dev=6732` | 7 → 2 工具合并净省 **`236` tokens**（`6968 → 6732`；`forge_mail_query: 369` vs 原 6 工具 `605`；`xiaoyuan-mail` frontmatter `79` tokens；`forge-plugin-mail` 零 `paramUniquenessRatio` 警告） |
 | 共享 UI 基座与注册表守卫 | `node scripts/lib/ui-registry.mjs && node --test packages/forge-ui/test/*.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过；`14 packages ok` | 覆盖全部 8 个 `packages/forge-plugin-mail/src/ui/styles/*.css` 天花板审计与 `0.4.0-rc.2` 边框极性 `l1..l4` |
 | 桌面壳 Coremail 契约与探针 | `node --test services/forge-desktop/test/coremail-*.test.mjs` | `38/38` 通过（Wave B 实测） | 覆盖 `HELUO_DOCUMENTS_DIR`、`TOOLBAR_HEIGHT`、登录清分区互斥、`upload.jsp` `25 MiB`、`stream-download` 与高危扩展名守卫 |
@@ -25,7 +25,8 @@
 | 企业员工包离线安装/升级/回滚演练 | `DSH_BIN=/usr/local/bin/dsh node scripts/probe/run-bundle-install-rehearsal.mjs` | `80/80 steps ok`（历史基线） | 隔离临时 `DSH_HOME` 与合成凭据，不含真实企业 IAM |
 | 锁定 `0.4.0-rc.2` 基线运行时探针 | `node scripts/probe/run-mail-m0b-probe.mjs --fts5 --dsh /usr/local/bin/dsh --json` | `ok: true`（历史基线） | `FTS5` `trigram`（5,000 封合成邮件建索引 `30.3 ms`、中文 `0.13 ms`）、`ctx.schedule` `6/6`、ASAR 槽位 `27/27 + 1/1`、`notificationServicePresent: false` |
 | macOS `dsh-office-kit@0.4.0-rc.2` 活探针 | 隔离调用 `officeKit.convert()` | `5/5` 通过（历史基线） | `.docx`/`.xlsx`/`.pptx`、`missingFonts`、损坏文档与预中止 `AbortError` |
-| 全仓门禁（Node `v24.22.3`） | `DSH_BIN=/usr/local/bin/dsh pnpm check` | 见交付报告（Node `v24.22.3` 全量通过） | 涵盖 `check:static`（含 `check:mail`、`check:docs`、`check:repo`、`ui-registry`、`check:skills`、`check:context` `office=6732 dev=6732`、`bundles` `22 packed`、`version`、`check:changelog`）与全量 `test:unit`（`9919` 用例）；另注：`v26.12.1` Homebrew 动态链接 Node 下仅 `tests/stage-primary-runtime.test.mjs` 2 例因 `@rpath/libnode.147.dylib` 失败，切回 `.node-version = 24.22.3` 后 `35/35` 通过 |
+| 隔离 DSH `0.4.0-rc.2` 活宿主全链路复验（2027-01-02） | 隔离 `DSH_HOME` + `/usr/local/bin/dsh --profile web --port 4398` + `FakeTransport` + 本地模拟 IAM / Policy DLP / OpenAI 工具流网关 | 通过（`0` 控制台错误，`0` 页面错误） | 基于 `origin/alpha 2947fb25a` 及本次两项修复实测：① `1280×800` 亮/暗双主题无双边框无溢出，`.fmail-list-col = 276px`、阅读区 `692/968 = 71.49%`（`>= 68%`）；② 默认折叠单行附件条（`aria-expanded="false"`）位于邮件头下、正文上，`下载失败` 芯片仅留 `重试`，`已就绪` `.docx` 通过 `officeKit` 渲染 PDF（含 `HeluoMissingProbeFont` 提示）；③ 宿主仅注册 2 枚邮件工具（`forge_mail_query`、`forge_mail_read_context`）与 `forge-mail.create-todo`；④ 点击 `小原` 原地展开 `420px` 伴读栏并创建「小原邮件工作区」，页内直接完成 2 工具调用并原地渲染自定义 `tool.call.toolview` 卡片（`今日聚焦邮件` `共研判 2 封邮件`，排除 DLP 阻断邮件；`lastLlmAudit.leakedDlpMarker = false`、`leakedSpamSubject = false`）及助手总结，点击 `全屏打开` 同步主对话与右侧伴读栏零错误 Toast；⑤ `POST /mail/v1/workspace/directory` 拒绝敏感 `db`/`DSH_HOME` 目录（`400`）、放行合法自定义目录并恢复 `~/Documents/xiaoyuan-work/xiaoyuan-mail-ws`（`200`）；⑥ `dsh-resource://mail/*` 4-URI 实测：`clean` `live` 纯文本、`spam` `NOT_FOUND` 零元数据泄漏、`dlp` `DLP_BLOCKED` 零正文泄漏、`summary` `live`，IAM 登出全置 `none`，切 `emp-b` 跨账号隔离返回 `NOT_FOUND` |
+| 全仓门禁（Node `v24.22.3`） | `DSH_BIN=/usr/local/bin/dsh pnpm check` | 见交付报告（Node `v24.22.3` 全量通过） | 涵盖 `check:static`（含 `check:mail`、`check:docs`、`check:repo`、`ui-registry`、`check:skills`、`check:context` `office=6732 dev=6732`、`bundles` `22 packed`、`version`、`check:changelog`）与全量 `test:unit`；另注：`v26.12.1` Homebrew 动态链接 Node 下仅 `tests/stage-primary-runtime.test.mjs` 2 例因 `@rpath/libnode.147.dylib` 失败，切回 `.node-version = 24.22.3` 后 `35/35` 通过 |
 
 ## EGM 双向审查整改记录（Wave A–D）
 
@@ -48,6 +49,9 @@
 4. **Wave C（文档与 Stitch `2902248921727723040` 双向对齐）**：
    - 同步 `README.md`、`docs/design/README.md`、`040`、`046`、`01`–`11`、`PLAN-050`、`PLAN-051` 与本验证记录至终态事实（清除过时 `SQLite v13`/虚构表/旧工具名/流水账）；
    - 同步 Stitch `2902248921727723040` 在线文件与画布节点标题并复扫零漂移（详见本回合交付报告核验记录）。
+5. **活宿主实机复验捕获与闭环（2027-01-02，`origin/alpha 2947fb25a`）**：
+   - **缺陷 1（DLP 嵌套展开泄漏）**：`tools.mjs` 在 `forge_mail_query(view="today")` 里直接展开 `...snap`，导致未过滤的 `views.today.focusMessages`/`unreadFallback`、`dueTodos`、`views.*.todos` 与 `briefingSummary` 泄漏硬阻断标记并虚高研判计数；已移除 `today`/`briefing` 裸展开并对嵌套视图、待办、承诺、`briefingSummary`（重算过滤后 `counts`/`headline`/`signals`）、`connections`、`rules` 及 `templates` 全字段收口 `scanToolItemsEgress`，在活宿主复验 `lastLlmAudit.leakedDlpMarker = false` 且 `今日聚焦邮件` 卡片准确显示 `共研判 2 封邮件`。
+   - **缺陷 2（页内伴读对话流空白）**：DSH `0.4.0-rc.2` 的 `dsh-client-ui-conversation` 与 `dsh-client-ui-chat` 以 `retainedFacets.conversation > 0` 门控实时消息投影，`client.ts:1916` 遗漏 `facets: { conversation: true }` 导致页内嵌入式伴读栏发送消息后消息流空白直至点击「全屏打开」；已补齐 `sessionsRef.retain(sessionId, { source: 'forgeMail', facets: { conversation: true } })` 并在活宿主复验页内直接渲染用户消息、2 枚自定义工具卡片与中文总结。
 
 ## 正式 `vX.Y.Z` 发版 Go/No-Go 检查表（当前未通过）
 
@@ -61,7 +65,7 @@
 | 4 | 本机优先流式下载、低磁盘保护与原生文件动作（`#1408`/`#1407`） | macOS `.app` + Windows `.exe` + 银河麒麟 V10 | `.docx`/`.xlsx`/`.pptx`/TRS 附件下载成功；`> 50 MB` 流式落盘；模拟 `< 2 GB` 可用空间暂停后台 `low` 队列并显示 `diskLow`；`open`/`reveal`/`save-as` 成功且 `open` 高危扩展名强弹二次确认 | 三端重打包实机验收通过 | 待测 | 待定 |
 | 5 | 大邮箱检索与同步性能基准（`040D-Q1`） | 真实/等效企业大邮箱 | `>= 10,000` 封邮件、`>= 20` 个文件夹；`FTS5` 中文与 ASCII 查询 **P95 `< 300 ms`**；增量同步 **P95 `< 5 s`**；主线程无明显冻结 | 实测耗时分布报告与无卡顿录屏 | 待测 | 待定 |
 | 6 | 三端 `ctx.officeKit.convert()` 与取消中止（`Q5`） | Windows 11 + 银河麒麟 V10（macOS 历史 `5/5`） | `.doc`/`.xls`/`.ppt`/`.docx`/`.xlsx`/`.pptx` 高保真转 PDF、`missingFonts` 提示、并发 `> 2` 排队、客户端取消预览返回中止而非 `503` | Windows 与麒麟实机取证全绿 | 待测 | 待定 |
-| 7 | 真实桌面宿主亮暗双主题、`tool.call.toolview` 与 `dsh-resource://mail/*` | 真实桌面宿主重启后 | 全部槽位、2 枚工具卡、`turnTail` 引导卡、页内嵌入式伴读栏（`1280×800` 阅读区 `>= 68%`、`< 1440px` 互斥、`<= 920px` 抽屉）、`小原邮件工作区` 目录操作、跨插件资源订阅与登出清空 | 亮暗双主题截图 + 零控制台/页面错误 | 待测 | 待定 |
+| 7 | 真实桌面宿主亮暗双主题、`tool.call.toolview` 与 `dsh-resource://mail/*` | 真实桌面宿主重启后（隔离 `dsh 0.4.0-rc.2 --profile web` 活宿主已于 2027-01-02 复验通过） | 全部槽位、2 枚工具卡、`turnTail` 引导卡、页内嵌入式伴读栏（`1280×800` 阅读区 `>= 68%`、`< 1440px` 互斥、`<= 920px` 抽屉）、`小原邮件工作区` 目录操作、跨插件资源订阅与登出清空 | 真实桌面安装包重启后亮暗双主题截图 + 零控制台/页面错误 | 待测 | 待定 |
 | 8 | 定时晨报端到端回归（`040J-Q1`） | 真实桌面宿主 + 企业模型网关 | 新建任务写入 `forge_mail_query(view="briefing")`、历史 `forge_mail_briefing` 任务可识别、`POST /auth/disconnect` 先删任务零外键错误 | 实机触发并回读 `lastDelivery` | 待测 | 待定 |
 | 9 | 企业 `devopsWorkbench`/`giteeAdapter` 授权与限流（`040E-Q2`） | 真实企业 DOP / Gitee | 最小授权与限流验证、跨账号零泄露、`partialErrors` 诚实展示 | 插件组联合签字确认 | 待联调 | 待定 |
 | 10 | 旧版 `dsh-mail` 共存冲突实机收口（`D-05`） | 独立 DSH 宿主 + 小原 Work | 装有旧 `dsh-mail` 时安装器停用旧扩展、运行期手动重开触发冲突退让与指引 | 实测截图与零双胶囊确认 | 待测 | 待定 |
