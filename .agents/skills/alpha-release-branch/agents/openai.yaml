@@ -1,0 +1,7 @@
+interface:
+  display_name: "Alpha 预发布分支管理"
+  short_description: "管理 alpha 分支同步、测试版祖先门禁与成熟特性回流 main"
+  default_prompt: "使用 $alpha-release-branch 执行 main 到 alpha 的 merge-down 同步、核查 vX.Y.Z-alpha* 祖先门禁或将成熟特性干净回流 main。"
+
+policy:
+  allow_implicit_invocation: false

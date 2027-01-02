@@ -1,6 +1,6 @@
 ---
 name: review-forge-pr
-description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按改动面路由五层宪法（L0–L4）与纲领能力阶梯真源、判定 P0–P3 严重度并在违例时发 RC（Request Changes）。用于 PR 评审、复核整改与自动审查；不用于修改代码、签发提交或制包发版。
+description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按改动面路由五层宪法（L0–L4）、UI 与 FinOps 真源，判定 P0–P3 并在违例时发 RC；不用于修改代码、签发提交或制包发版。
 ---
 
 # Heluo Forge 代码与文档审查
@@ -24,7 +24,7 @@ description: 对 Heluo Forge 同仓 PR 执行只读代码与文档审查，按�
 | 架构、契约、受控文档、技能 | [宪法分层总览 L0–L4](../../../docs/README.md#211-宪法与治理分层总览) · [AGENTS.md §2.2](../../../AGENTS.md#22-文档终态与事实化表述默认) · [文档编写约定](../../../docs/README.md#6-编写约定) |
 | `ctx.tools.register(...)`、`toolsSvc.register(...)`、`resident-context.*`、`packages/*/skills/*/SKILL.md` frontmatter、`config/resident-context-budget.json`、`config/resident-context.baseline.json` | [常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（5 项 P1 + 1 项 P2） |
 | 缺陷修复与回归用例 | [AGENTS.md §4.1](../../../AGENTS.md#41-缺陷修复与防回归) |
-| 所有 PR（默认） | [changelog-entry](../changelog-entry/SKILL.md)（核对 `changelog.d/` 碎片或 `no-changelog` 标签） |
+| 所有 PR（默认） | [prepare-forge-pr](../prepare-forge-pr/SKILL.md)（核对 `changelog.d/` 碎片或 `no-changelog` 标签） |
 
 ## 严重度与结论映射
 

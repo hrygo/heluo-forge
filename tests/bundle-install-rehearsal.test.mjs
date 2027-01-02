@@ -6,13 +6,28 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { parsePatchLayer } from '../scripts/lib/bundle-rules.mjs';
+import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
+import { hostProbeGate } from '../scripts/lib/host-probe-gate.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const script = join(here, '..', 'scripts', 'probe', 'run-bundle-install-rehearsal.mjs');
+const root = join(here, '..');
+const script = join(root, 'scripts', 'probe', 'run-bundle-install-rehearsal.mjs');
 const dsh = process.env.DSH_BIN ?? 'dsh';
-const dshReady = spawnSync(dsh, ['--version'], { encoding: 'utf8' }).status === 0;
+const target = readDshVersion(root);
+const version = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 5_000 });
+if (process.env.DSH_HOST_PROBE_REQUIRED === '1') {
+  assert.ifError(version.error);
+  assert.equal(version.status, 0, `dsh --version failed (${version.signal ?? `exit ${version.status}`})`);
+  assert.equal(version.stdout.trim(), target, 'required bundle install rehearsals must run with the locked DSH version');
+}
 const enabled = process.env.DSH_INSTALL_REHEARSAL !== '0';
-const skip = dshReady && enabled ? false : `needs ${dsh} on PATH with its package manager and npm (or DSH_INSTALL_REHEARSAL=0)`;
+const gate = hostProbeGate({
+  actual: version.status === 0 ? version.stdout : undefined,
+  target,
+  force: process.env.DSH_HOST_PROBE_FORCE === '1',
+  error: version.error,
+});
+const skip = !enabled ? 'DSH_INSTALL_REHEARSAL=0' : gate.skip ? gate.reason : false;
 // Installation layout (desktop ASAR or Node CLI) and runtime profile are
 // independent. Exercise both built-in profiles for whichever host was selected.
 const profiles = process.env.DSH_HOST_PROBE_PROFILE ? [process.env.DSH_HOST_PROBE_PROFILE] : ['sdk', 'web'];

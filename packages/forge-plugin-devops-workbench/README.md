@@ -10,7 +10,7 @@
 |---|---|
 | 包名 / 形态 | `@heluo/forge-plugin-devops-workbench` · DSH Host + Web Client 插件（`cordis.patch.yml` + `src/index.mjs` + `client.js`） |
 | 前置依赖 | 须在同一 profile 安装并启用精确匹配的[企业底座](../forge-enterprise-bundle/README.md)；兼容宿主版本见 `package.json` 的 `engines.dsh` |
-| 核心职责 | 右侧常驻工作台（待处理流程 5-Tab 分页/搜索汇聚、三大进展板、轻量化分队筛选与动态品牌标签）；需求与故事深读、单入口「需求澄清与编写」（自动新建会话写入草稿箱并带入本地附件）；随包 `req-clarify` Skill 与脱敏模板壳确定性渲染 `.docx`；对话流 `turnTail` 交付卡片；DOP 裸头与 RDP `/sso`（`_tk` 内存缓存）双轨请求及同源 HTTP 代理 |
+| 核心职责 | 右侧常驻工作台（待处理流程 5-Tab 分页/搜索汇聚、三大进展板、轻量化分队筛选与动态品牌标签）；需求与故事深读、单入口「需求澄清与编写」（自动新建会话写入草稿箱并带入本地附件）；随包 `dop-req-docgen` / `dop-story-split` Skill 与脱敏模板壳确定性渲染 `.docx`；对话流 `turnTail` 交付卡片；DOP 裸头与 RDP `/sso`（`_tk` 内存缓存）双轨请求及同源 HTTP 代理 |
 | 不负责 | 不修改 DSH 核心代码；不内置真实企业域名、真实机构图片或内置 Mock 数据；不接受静态 Token 替代 IAM 会话；当前不向远端 DOP/RDP 平台发起修改或创建写入，也不自动发送对话消息 |
 | 关联设计 | [主详细设计](../../docs/design/plugins/forge-devops-workbench.md) · [需求澄清与文档交付详设](../../docs/design/plugins/forge-devops-workbench-req-clarify.md) · [数据与模拟契约](../../docs/contracts/devops-workbench-contract.md)（验证边界见[设计索引](../../docs/design/README.md#22-实现与验证入口)） |
 | 多人并行开发 | 新增/扩展项目、研发、测试、交付（CICD）、洞察等业务域前，请先阅读 [DOP 工作台多人并行开发规约与代码审查避坑指南](../../docs/design/plugins/forge-devops-workbench-dev-guide.md) 与 [DSH 插件高阶规范](../../docs/engineering/dsh-plugin-conventions.md) |
@@ -27,7 +27,7 @@
 | `src/domains/overview/` | 总览业务域：待处理流程 5-Tab（旧版流程/新版流程/需求平台/测试平台/ITSM）与三大进展板聚合、单 Tab 分页/筛选及安全跳转（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`） |
 | `src/domains/requirement/` | 需求业务域：需求/故事查询、`kb-api.mjs`（EKB 直连与 RDP AI 代理双轨 RAG）、`attachment-stage.mjs`、`doc-inspector.mjs`（`.docx`/`.pdf` 分章节解析与内嵌图隔离抽取）、`template-store.mjs`、`ooxml.mjs`、`doc-renderer.mjs`、`deliverable.mjs`、`path-guard.mjs`、`req-clarify-skill.mjs`、`links.mjs`、`prompts.mjs`、`service.mjs`、`routes.mjs`、`tools.mjs` |
 | `src/domains/dev/` | 研发业务域：四角色研发用户故事查询、故事下挂系统变更懒加载与模式字典缓存、主办/辅办故事及系统变更安全外链构造（`api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs`） |
-| `skills/req-clarify/` | 随包需求澄清 Skill（`SKILL.md` 及 `references/*.md` 预解析 V1.6 模板静态规范与封闭式澄清规则） |
+| `skills/dop-req-docgen/` & `skills/dop-story-split/` | 随包业务需求文档生成与用户故事拆分 Skill（`SKILL.md` 及 `references/sync-contract.md` 工作区同步契约） |
 | `assets/templates/` | 2 份业务需求明文结构规格（`*.template.json`）与 2 份 22-part 脱敏原版 OOXML 模板壳（`*.ooxml-shell.json`） |
 | `client.js` | Web 客户端单文件 bundle（零相对 ESM 导入、`// §1`–`// §8` 区块划分、`// §6.1`–`// §6.6` 6 域分区、`IMPLEMENTED_DOMAINS`/`EXPOSED_DOMAINS` 开放「需求/研发/交付/洞察」四页签、`// §6.7` 视图注册表、`// §6.8` 对话交付卡片与 `tool.call.toolview`、`brandStore` 与 `useDialogA11y` 无障碍 Hook） |
 | `locale/` & `docs/` | 中英文界面语言包（`zh.json` / `en.json`）与用户向单屏详情页（`docs/DETAIL.zh.md` / `docs/DETAIL.en.md`） |

@@ -1,3 +1,5 @@
 interface:
-  display_name: "Heluo Forge 插件与宿主实施"
-  short_description: "实施 Heluo Forge 插件装配、员工身份门禁与桌面宿主变更"
+  display_name: "Heluo Forge 存量代码与工程实施"
+  short_description: "实施既有插件、桌面宿主、独立服务、工程检查器守卫变更及代码缺陷修复"
+policy:
+  allow_implicit_invocation: true

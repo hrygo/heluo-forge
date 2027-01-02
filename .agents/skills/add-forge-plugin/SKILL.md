@@ -1,6 +1,6 @@
 ---
 name: add-forge-plugin
-description: 指导在 Heluo Forge 仓库从零接入一个随员工包交付的 DSH 插件，并带一个从头到尾的例子：怎么接、怎么放、怎么取，以及设计准入、包骨架、代码规范、配置键与密钥、扩展登记表、显示信息、验证与 PR。用户提到新增插件、新接入一个插件、加一个扩展、让插件随员工包或桌面安装包交付、给插件加内网地址或令牌这类配置、把新插件登记进包里时使用，即使没有明说“新增插件”；不用于修改既有插件、桌面宿主集成、制包发版或缺陷回归。
+description: 从零新建随 Heluo Forge 员工包与桌面安装包交付的 @heluo/forge-* DSH 插件（设计准入、包骨架、扩展登记表、build.json、配置键与密钥读取）；不用于修改既有模块、独立 services/、工程脚本或制包发版。
 ---
 # 接入一个随员工包交付的插件
 
@@ -46,7 +46,7 @@ CI      出包：非密配置写进统一配置文件，密钥加密进 secrets/
 - **配置来源**：仅从底座对象读取（见「怎么取」），禁读环境变量、统一配置文件或运行时导入声明文件。
 - **默认启用门槛**：默认关闭、走市场优先——除了 `cordis.patch.yml` 设 `enabled: false` 外，**必须同步把插件目录名列入 [deploy/build.json](../../../deploy/build.json) 的 `build.disabledExtensions`**（未列入的扩展安装后即默认启用并计入活跃 FinOps 预算）。拟在正式 `vX.Y.Z` 默认启用须满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)。
 - **常驻上下文 FinOps**：注册聊天工具（`ctx.tools.register`）须按[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)暴露纯导出 `"./resident-context"`（`describeResidentContext()`），配 `test/resident-context.test.mjs` 断言哈希一致与白名单，并在受 `CODEOWNERS` 保护的 `config/resident-context-budget.json` 登记 `packageBudgets`；随包 `SKILL.md` frontmatter 按冷热分层。
-- **前端 UI**：遵循[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)、[产品 UI 设计规范](../../../docs/design/ui-design-guidelines.md)与 [@heluo/forge-ui 接入指南](../../../packages/forge-ui/README.md)，在[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)登记唯一槽位 `order`、配对图标与 `cssPrefixes`；跨新会话定位用 `createSessionHandoffStore`（P13），草稿预填用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing` 8 项守卫；复合 UI 插件采用 TSX → `@heluo/forge-ui/build` → `lib/client.js` + `check-generated.mjs` 轨道，而 `icon.svg` 须在 `docs/assets/branding/cyber-long/manifest.json` 登记并逐字节一致。
+- **前端 UI**：遵循[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)、[@heluo/forge-ui 接入指南](../../../packages/forge-ui/README.md)与 [AGENTS.md §3.2](../../../AGENTS.md#32-专项规范深潜入口)，在[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)登记唯一槽位 `order`、配对图标与 `cssPrefixes`；跨新会话定位用 `createSessionHandoffStore`（P13），草稿预填用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing` 8 项守卫；复合 UI 插件采用 TSX → `@heluo/forge-ui/build` → `lib/client.js` + `check-generated.mjs` 轨道，而 `icon.svg` 须在 `docs/assets/branding/cyber-long/manifest.json` 登记并逐字节一致。
 
 ### 4. 登记表与出包接线
 
@@ -115,4 +115,4 @@ export async function apply(ctx, hostConfig = {}) {
 1. 包内与专项：`pnpm --filter <包名> test`；涉及聊天工具/技能跑 `node scripts/check-resident-context.mjs --pkg <包目录名>` 与全量 `pnpm run check:context`。
 2. 声明与出包：`node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs`；需验真实宿主装载时把包加入[隔离宿主用例列表](../../../tests/support/forge-enterprise-host.mjs)跑 `tests/forge-enterprise-host.test.mjs`。
 3. 文档与全量：模块验证记录放 `docs/design/verification/` 并登记设计索引 §2.2、文档清单与[仓库结构设计](../../../docs/engineering/repository-structure-design.md)；跑 `pnpm check`，桌面/首启/系统交互按 [verify-app-regressions](../verify-app-regressions/SKILL.md) 补实机证据。
-4. 提交走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)，用户可见新增按 [changelog-entry](../changelog-entry/SKILL.md) 写碎片。
+4. 变更碎片、验签与提交 PR 走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。

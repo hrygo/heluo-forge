@@ -1,6 +1,6 @@
 ---
 name: dop-story-split
-description: 4-stage DevOps user story split workflow: scope unlinked requirement items, draft INVEST story skeletons, write 3-part AC, optional Goldfish review, and guide manual DOP commit.
+description: "4-stage DOP user story split workflow in XiaoYuan Work (scope items, INVEST skeletons, 3-part AC, optional EGM review). Never creates stories in DOP."
 ---
 
 # 用户故事四步渐进拆分与金鱼评审（dop-story-split）

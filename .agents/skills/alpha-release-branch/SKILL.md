@@ -20,6 +20,7 @@ description: 管理 Heluo Forge 受保护的 alpha 预发布分支：执行 main
 - **`main` 必须是 `alpha` 的祖先**：发布不在 `main` 上的 `vX.Y.Z-alpha*` 标签时，`origin/alpha` 必须存在、`origin/main` 必须是 `origin/alpha` 的祖先，且标签提交必须可达自 `origin/alpha`。
 - **严禁对 `alpha` 执行 rebase 强推**：改写 `alpha` 历史会使既有 `vX.Y.Z-alpha-*` tag 脱离 `alpha`，导致后续提高 `private_build` 重跑旧 tag 被门禁永久拒绝。
 - **严禁将 `alpha` 整支直接合并回 `main`**：避免 alpha 专用配置、未成熟实验改动与测试版 CHANGELOG 晋升污染主干。
+- **以 `main` 为合并目标严格锁定主干基线**：所有目标为 `main` 的分支（含日常开发与 `alpha` 特性回流）必须锁定 `main` 当前的 [.dsh-version](../../../.dsh-version) 与配套运行时锁台账（`services/forge-desktop/runtime-lock.json`、`primary-runtime-lock.json`、`pnpm-lock.yaml`），严禁夹带 `alpha` 实验 DSH 基线改动，回流与合入前须在 `main` 锁定的 DSH 版本下跑通门禁与探针。
 
 ## 标准作业流程
 
@@ -50,7 +51,7 @@ git push origin HEAD:alpha
 
 1. 基于最新 `origin/alpha` 开特性分支，提交经本地 hooks 验签并提 PR 至 `alpha`（`check.yml` 与 `sensitive-attestation.yml` 均按 PR 目标分支 `alpha` 校验）；5 项必需 CI 全绿后即可合入（无需人工 approve）。
 2. 执行流程 1 将最新 `origin/main` 同步进 `alpha`。
-3. 按 [changelog-release](../changelog-release/SKILL.md) 聚合测试版碎片并晋升 `vX.Y.Z-alpha*`。
+3. 按 [heluo-forge-release-bundle](../heluo-forge-release-bundle/SKILL.md#切版前聚合-changelogmd) 聚合测试版碎片并晋升 `vX.Y.Z-alpha*`。
 4. 打 tag 前在目标提交执行本地门禁预检：
 
 ```sh
@@ -62,8 +63,8 @@ node scripts/check-release-tag-ancestry.mjs --ref-type tag --ref-name vX.Y.Z-alp
 ### 3. 成熟特性从 `alpha` 干净回流 `main`
 
 1. 基于最新 `origin/main` 新建功能分支（不得直接把 `alpha` 提向 `main`）。
-2. 使用 `git cherry-pick` 或重放仅挑选成熟功能提交，排除 alpha 专用配置与测试版 `CHANGELOG.md` 晋升。
-3. 在新分支跑通验签（`node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`）与 `pnpm check`，提 PR 至 `main` 经完整评审（1 approve + CODEOWNERS）合入。
+2. 使用 `git cherry-pick` 或重放仅挑选成熟功能提交，排除 alpha 专用配置、实验 DSH 基线升级与测试版 `CHANGELOG.md` 晋升，确认 [.dsh-version](../../../.dsh-version) 与运行时锁台账严格保持在 `main` 基线。
+3. 在新分支跑通验签（`node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`）、`pnpm check` 以及锁定 `main` `.dsh-version` 的宿主探针演练，提 PR 至 `main` 经完整评审（1 approve + CODEOWNERS）合入。
 4. 合入 `main` 后再执行一次流程 1（`main -> alpha` merge-down）收敛历史。
 
 ## 故障排查速查

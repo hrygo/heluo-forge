@@ -1,0 +1,5 @@
+interface:
+  display_name: "Heluo Forge 新插件准入与接入"
+  short_description: "从零新建随员工包与桌面安装包交付的 @heluo/forge-* 插件并完成配置声明与接线"
+policy:
+  allow_implicit_invocation: true

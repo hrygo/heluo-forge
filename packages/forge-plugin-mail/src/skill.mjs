@@ -8,12 +8,25 @@ import { fileURLToPath } from 'node:url';
 
 export const MAIL_SKILL_PROVIDER_NAME = 'forge-mail-skills';
 export const MAIL_SKILL_NAME = 'xiaoyuan-mail';
+/** Matches DSH `@deepseek-ai/dsh-skill` `BUNDLED_SKILL_RANK` so project/user skills override bundled entries. */
+export const BUNDLED_SKILL_RANK = 600;
 
 const DEFAULT_SKILLS_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../skills',
 );
 const activeRegistrations = new WeakMap();
+
+function unquoteYamlScalar(value) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2
+    && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
 
 function parseSkillDocument(raw) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/u.exec(raw);
@@ -24,7 +37,7 @@ function parseSkillDocument(raw) {
   const body = match[2].trim();
   const descMatch = /^description:\s*(.+)$/mu.exec(frontmatter);
   return {
-    description: descMatch ? descMatch[1].trim() : '小原邮件只读对话助手',
+    description: descMatch ? unquoteYamlScalar(descMatch[1]) : '小原邮件只读对话助手',
     body,
   };
 }
@@ -39,14 +52,21 @@ export function loadMailSkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
     description,
     whenToUse: '当用户提及邮件、收件箱、未读消息、邮件待办、邮件晨报或需要总结邮件时使用；无需预先配置登录态。',
     body,
-    resourceBase: skillDir,
+    resourceBase: Object.freeze({ kind: 'directory', path: skillDir }),
     path: skillPath,
   });
 }
 
 function matchesRequest(request, expectedName) {
   if (typeof request === 'string') return request === expectedName;
-  return request?.name === expectedName;
+  if (!request || typeof request !== 'object') return false;
+  if (request.locator?.skill === expectedName) {
+    if (typeof request.name === 'string' && request.name.length > 0) {
+      return request.name === expectedName;
+    }
+    return true;
+  }
+  return request.name === expectedName;
 }
 
 export function registerMailSkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
@@ -70,7 +90,7 @@ export function registerMailSkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROOT 
       whenToUse: loaded.whenToUse,
       provider: MAIL_SKILL_PROVIDER_NAME,
       source: 'bundled',
-      rank: 20,
+      rank: BUNDLED_SKILL_RANK,
       invocation: policy,
       locator: Object.freeze({ skill: loaded.name }),
       resourceBase: loaded.resourceBase,

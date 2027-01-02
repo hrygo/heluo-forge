@@ -1,0 +1,5 @@
+interface:
+  display_name: "Heluo Forge 代码与文档审查"
+  short_description: "对同仓 PR 执行只读审查，路由宪法/UI/FinOps 真源并判定 P0–P3 与 RC"
+policy:
+  allow_implicit_invocation: true
