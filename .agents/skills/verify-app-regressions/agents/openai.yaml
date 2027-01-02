@@ -1,3 +1,5 @@
 interface:
   display_name: "Heluo Forge 回归与交付验收"
-  short_description: "验证 Heluo Forge 缺陷修复、员工包首启与企业 IAM 联调"
+  short_description: "验证缺陷修复、三端安装包首启升级、企业 IAM 联调及 macOS 本地模拟 IAM"
+policy:
+  allow_implicit_invocation: true

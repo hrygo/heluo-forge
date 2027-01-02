@@ -1,6 +1,6 @@
 ---
 name: dop-req-docgen
-description: 4-stage business requirement doc workflow: clarify scope, draft outline with tables, write chapters, run optional Goldfish review, and guide manual save to RDP.
+description: "4-stage business requirement doc workflow in XiaoYuan Work (clarify, outline, chapters, optional EGM review). Never writes directly to RDP."
 ---
 
 # 业务需求四步渐进成文与金鱼评审（dop-req-docgen）

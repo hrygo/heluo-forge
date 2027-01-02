@@ -61,4 +61,33 @@ describe('forge-plugin-mail resident-context', () => {
       `resident context ${toolTokens} (tools) + ${skillTokens} (skill including whenToUse) exceeds budget ${maxBudget}`,
     );
   });
+
+  it('registers xiaoyuan-mail SkillProvider with BUNDLED_SKILL_RANK=600, directory resourceBase, and locator lookup', async () => {
+    const { BUNDLED_SKILL_RANK, MAIL_SKILL_NAME, registerMailSkill } = await import('../../src/skill.mjs');
+    let provider = null;
+    const fakeSkills = {
+      registerProvider(factory) {
+        provider = factory();
+        return () => { provider = null; };
+      },
+    };
+    const handle = registerMailSkill(fakeSkills);
+    try {
+      assert.equal(handle.registered, true);
+      assert.equal(handle.mode, 'provider');
+      const [summary] = await provider.list();
+      assert.equal(summary.name, MAIL_SKILL_NAME);
+      assert.equal(summary.source, 'bundled');
+      assert.equal(summary.rank, BUNDLED_SKILL_RANK);
+      assert.equal(summary.rank, 600);
+      assert.equal(summary.resourceBase.kind, 'directory');
+      assert.ok(summary.resourceBase.path.endsWith('skills/xiaoyuan-mail'));
+      const byCandidate = await provider.get(summary);
+      const byLocatorOnly = await provider.get({ locator: { skill: MAIL_SKILL_NAME } });
+      assert.ok(byCandidate?.content && byCandidate.content === byLocatorOnly?.content);
+      assert.equal(await provider.get({ locator: { skill: MAIL_SKILL_NAME }, name: 'other' }), undefined);
+    } finally {
+      handle.dispose();
+    }
+  });
 });

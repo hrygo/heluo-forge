@@ -1,0 +1,5 @@
+interface:
+  display_name: "DSH 锁定基线版本升级"
+  short_description: "升级或评审 .dsh-version 锁定版本、同步运行时锁台账并跑全量宿主探针"
+policy:
+  allow_implicit_invocation: false

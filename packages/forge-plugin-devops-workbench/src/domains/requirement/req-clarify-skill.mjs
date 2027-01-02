@@ -70,7 +70,16 @@ export function parseSkillFrontmatter(rawText, { expectedName = REQ_CLARIFY_SKIL
         `Skill YAML frontmatter 第 ${i + 1} 行不是有效键值对`,
       );
     }
-    fields.set(match[1], unquoteYamlScalar(match[2].trim()));
+    const rest = match[2].trim();
+    const isQuoted = rest.length >= 2
+      && ((rest.startsWith('"') && rest.endsWith('"')) || (rest.startsWith("'") && rest.endsWith("'")));
+    if (!isQuoted && /:(?:[ \t]|$)/u.test(rest)) {
+      throw new WorkbenchError(
+        ERROR_CODES.INTERNAL_ERROR,
+        `Skill YAML frontmatter 第 ${i + 1} 行包含未加引号的 ": " 标量值`,
+      );
+    }
+    fields.set(match[1], unquoteYamlScalar(rest));
   }
 
   const name = fields.get('name');

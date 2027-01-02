@@ -13,7 +13,7 @@
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-21 |
+| 最后更新 | 2027-01-02 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
 > 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与 2026-11-27、2026-12-03、2026-12-07 多轮内网 HTTP 探针及源码核验（覆盖 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url`、三大进展板卡片跳转映射、需求知识库 RAG 语义检索 `/rdp/vpgatway/aiprovider/api/llm/search`、知识库列表 `status` 筛选、模板实体 `137` 与 `downloadDoc`、企业文档品牌接口 `/aic/api/workbench/doc-brand-profile` 以及 DOP 需求故事分页与附件下载）定版；RDP `/sso` 令牌同源性、RAG 多条命中顶层结构及未来鉴权变更、二期写回接口待内网联调确认。
@@ -183,7 +183,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 |---|---|---|---|---|
 | 工作台 UI 聚数主通道 | DOP 19 条 HTTP API（见 §3） | Host `src/shared/dop-client.mjs` + `src/domains/{overview,requirement}/api.mjs` + `src/shared/rmp-sso.mjs` | 一期 P0 只读 | 支撑 7 路待办、三大进展板、「我的需求」「我的用户故事」「RMP 文档检索/大纲/正文」全部面板与提示词上下文 |
 | 工作台查询、交付与受控 OA 审批工具 | 只读与本地交付工具（13 个）：`forge_workbench_requirement_read`、`forge_workbench_story_read`、`forge_workbench_rmp_doc_search`、`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`、`forge_workbench_todo_summary`、`forge_workbench_kb_search`（EKB 直连/代理双轨）、`forge_workbench_requirement_attachments`、`forge_workbench_doc_inspect`（`.docx`/`.pdf` 分章节文本与内嵌图隔离抽取）、`forge_workbench_template_fetch`（固定语义模板清单/按需同步缓存母版）、`forge_workbench_doc_render`（基于脱敏 OOXML 壳 + 品牌档案确定性套壳渲染，支持 `stage: 'append' \| 'render'` 分段草稿累加并自动交付）、`forge_workbench_doc_deliver`（独立校验与刷新交付卡片）、`forge_workbench_oa_req_docs_list`（查询当前用户未提出已发版文档）<br>受控写工具（1 个）：`forge_workbench_oa_req_propose`（两步提交 OA审批：`createBusinessTask` → `demandSynchronization`；强制要求显式 `confirmed: true` 人工确认门禁，支持第 2 步失败后传回 `busReqId` 幂等重试） | `@heluo/forge-plugin-devops-workbench` Host `src/tools.mjs`（经 `ctx.tools.register`） | 绝大多数只读；`forge_workbench_oa_req_propose` 经强确认门禁写回 RDP OA审批 | 在现有需求/故事/RDP 读面、RAG 检索与确定性成文交付之外，补齐基于真实文档正文自动提炼需求名称/背景/概述并经用户确认后发起 RDP OA审批的闭环 |
-| 随包需求澄清 Skill | `req-clarify`（注册名与可见策略：`{ modelInvocable: true, userInvocable: true }`） | `@heluo/forge-plugin-devops-workbench` 随包 `skills/req-clarify/`（含预解析模板静态规范 `references/tpl-business-req-*.md`） | 方法论编排（零写权限） | 开局直接读取预解析静态模板规范（零模板解析调用），按“事实先行 + `grill-me` 封闭澄清 + 拍板后调用 `forge_workbench_doc_render` 确定性成文”执行闭环 |
+| 随包需求与故事工作区 Skill | `dop-req-docgen`、`dop-story-split`（注册名与可见策略：`{ modelInvocable: true, userInvocable: true }`；旧版 `req-clarify` 已退役） | `@heluo/forge-plugin-devops-workbench` 随包 `skills/dop-req-docgen/` 与 `skills/dop-story-split/`（含按需参考 `references/sync-contract.md`） | 方法论编排（仅同步本地内存草稿，零远端写权限） | 分别联动右侧「业务需求文档工作区」与「智能拆分用户故事」4 步工作区，完成多轮澄清、大纲/骨架规划、逐节成文/三段式 AC 细化与可选金鱼盲审，最终由用户在右侧手动保存或提交至 RDP / DOP |
 | 对话框交互式澄清选单与交付卡片 | 提问：`ask_user_question`<br>产物卡片：`conversation.chat.turnTail` + `fileActions` | DSH 内置 `dsh-tool-ask-user` / `dsh-client-ui-user-questions` 与宿主公开 `turnTail` / `workspaceFiles` / `fileActions` | 对话交互协同 | 多轮澄清与确认书拍板直接复用原生 `ask_user_question` 交互选单；文档生成并调用 `forge_workbench_doc_deliver` 后，由工作台浏览器插件在回复尾部渲染带「下载 Word (.docx)」与「侧边栏预览」按钮的交付卡片（二期预留「保存至需求管理平台」） |
 | 已有 CLI 复用 | `forge_devops_query`、`forge_devops_change_context` | `@heluo/forge-plugin-devops`（`dop`） | 只读启用 | 联合读取故事关联 `systemChanges` 的变更详情、子系统与独立验收要求 |
 | 已有 CLI 复用 | `forge_devops_artifact_write` | `@heluo/forge-plugin-devops`（`dop`） | 本地产物 | 将 AI 生成的需求澄清纪要或方案草稿写入本机隔离工作区产物目录 |
@@ -195,7 +195,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 
 ## 5. 一期提示词模板契约
 
-工作台右侧 UI 触发的标准化提示词生成动作必须携带显式来源标头、结构化上下文坐标、人机确认边界并指向随包 `req-clarify` Skill 与 `forge_workbench_*` 只读工具（方法论细节留在 `req-clarify` 技能包内按需加载，不把长篇规则硬编码进提示词），工作台绝不自动发送。详见 [需求多轮澄清与文档交付详设](../design/plugins/forge-devops-workbench-req-clarify.md)。
+工作台右侧 UI 触发的标准化提示词生成动作必须携带显式来源标头、结构化上下文坐标、人机确认边界并指向随包 `dop-req-docgen` / `dop-story-split` Skill 与 `forge_workbench_*` 只读/本地草稿同步工具（方法论细节留在技能包内按需加载，不把长篇规则硬编码进提示词），工作台绝不自动发送。详见 [需求多轮澄清与文档交付详设](../design/plugins/forge-devops-workbench-req-clarify.md)。
 
 | 场景键 | 触发入口 | 注入上下文来源 | 输出上限与裁剪规则 | 送入对话行为 |
 |---|---|---|---|---|

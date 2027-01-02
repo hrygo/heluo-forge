@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { hostProbeGate, normalizeDshVersion } from '../scripts/lib/host-probe-gate.mjs';
@@ -57,4 +58,12 @@ test('hostProbeGate: 版本相等 → 运行且无理由文案', () => {
   const gate = hostProbeGate({ actual: '0.2.1-rc.3', target: '0.2.1-rc.3' });
   assert.equal(gate.skip, false);
   assert.equal(gate.reason, '');
+});
+
+test('bundle-install-rehearsal: 接入 .dsh-version 锁定与 hostProbeGate 门控', () => {
+  const source = readFileSync(new URL('./bundle-install-rehearsal.test.mjs', import.meta.url), 'utf8');
+  assert.match(source, /readDshVersion\(/u);
+  assert.match(source, /hostProbeGate\(/u);
+  assert.match(source, /DSH_HOST_PROBE_REQUIRED === '1'/u);
+  assert.match(source, /DSH_HOST_PROBE_FORCE === '1'/u);
 });
