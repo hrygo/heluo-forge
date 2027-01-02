@@ -1303,7 +1303,7 @@ export function apply(ctx: SlotContext): void {
     activeSessionId?: string | null;
     binding?: (sid: string) => { ctx?: unknown } | null | undefined;
     scope?: (sid: string) => { get?: (name: string) => unknown } | null | undefined;
-    retain?: (sid: string, options?: { source?: string }) => MailSessionReference;
+    retain?: (sid: string, options?: { source?: string; facets?: { conversation?: boolean } }) => MailSessionReference;
     create?: (request: { workspaceId?: string; sessionId?: string }) => Promise<string>;
     list?: {
       getSnapshot?: () => {
@@ -1913,7 +1913,7 @@ export function apply(ctx: SlotContext): void {
         return activeEmbeddedRef;
       }
       releaseActiveEmbeddedRef();
-      const retained = sessionsRef.retain(sessionId, { source: 'forgeMail' });
+      const retained = sessionsRef.retain(sessionId, { source: 'forgeMail', facets: { conversation: true } });
       activeEmbeddedRef = retained;
       return retained;
     },

@@ -19,6 +19,7 @@ import {
 } from './domain/briefing-prep.mjs';
 import { listCommitments } from './domain/commitments.mjs';
 import { evaluateContextEgress, DLP_CONFIRM_REDACTED_PLACEHOLDER, scanToolItemsEgress, stripBidiControls } from './domain/context-egress.mjs';
+import { computeReportSignals } from './domain/daily-view-model.mjs';
 import { classifySenderDomain, extractSafeEntities, resolveInternalDomains } from './domain/entities.mjs';
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
@@ -289,6 +290,161 @@ export function buildMailTools({
     };
   }
 
+  function scanTodoItems(policy, items) {
+    return scanToolItemsEgress({
+      policy,
+      items: items ?? [],
+      extractText: (t) => [t?.title, t?.waitingOn].filter(Boolean).join('\n'),
+      sanitizeItem: (t) => ({
+        ...t,
+        title: stripBidiControls(t?.title ?? ''),
+        waitingOn: stripBidiControls(t?.waitingOn ?? ''),
+      }),
+      redactItem: (t) => ({
+        ...t,
+        title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        waitingOn: '',
+      }),
+    });
+  }
+
+  function scanCommitmentItems(policy, items) {
+    return scanToolItemsEgress({
+      policy,
+      items: items ?? [],
+      extractText: (c) => String(c?.title ?? ''),
+      sanitizeItem: (c) => ({
+        id: c.id,
+        title: stripBidiControls(c.title ?? ''),
+        deadlineDate: c.deadlineDate ?? null,
+        reminderTier: c.reminderTier ?? null,
+        ...(c.counts !== undefined ? { counts: c.counts } : {}),
+        ...(c.canComplete !== undefined ? { canComplete: c.canComplete } : {}),
+      }),
+      redactItem: (c) => ({
+        id: c.id,
+        title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        deadlineDate: c.deadlineDate ?? null,
+        reminderTier: c.reminderTier ?? null,
+        ...(c.counts !== undefined ? { counts: c.counts } : {}),
+        ...(c.canComplete !== undefined ? { canComplete: c.canComplete } : {}),
+      }),
+    });
+  }
+
+  function sanitizeBriefingEgress(payload, policy) {
+    const actScan = scanToolItemsEgress({
+      policy,
+      items: payload.actions ?? [],
+      extractText: (a) => [a?.title, a?.subject, a?.summary, a?.risk].filter(Boolean).join('\n'),
+      sanitizeItem: (a) => ({
+        ...a,
+        title: stripBidiControls(a?.title ?? ''),
+        ...(a?.summary !== undefined ? { summary: stripBidiControls(a.summary ?? '') } : {}),
+        ...(a?.risk !== undefined ? { risk: stripBidiControls(a.risk ?? '') } : {}),
+      }),
+      redactItem: (a) => ({
+        ...a,
+        title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        ...(a?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+        ...(a?.risk !== undefined ? { risk: '' } : {}),
+      }),
+    });
+    if (!actScan.allowed) return { allowed: false };
+    const riskScan = scanToolItemsEgress({
+      policy,
+      items: payload.promotedP2Risks ?? [],
+      extractText: (r) => [r?.title, r?.subject, r?.summary, r?.risk].filter(Boolean).join('\n'),
+      sanitizeItem: (r) => ({
+        ...r,
+        ...(r?.title !== undefined ? { title: stripBidiControls(r.title ?? '') } : {}),
+        ...(r?.subject !== undefined ? { subject: stripBidiControls(r.subject ?? '') } : {}),
+      }),
+      redactItem: (r) => ({
+        ...r,
+        title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+      }),
+    });
+    if (!riskScan.allowed) return { allowed: false };
+    const sanitizeGroup = (arr) => scanToolItemsEgress({
+      policy,
+      items: arr ?? [],
+      extractText: (m) => [m?.subject, m?.summary, m?.risk].filter(Boolean).join('\n'),
+      sanitizeItem: (m) => ({
+        ...m,
+        subject: stripBidiControls(m?.subject ?? ''),
+        summary: stripBidiControls(m?.summary ?? ''),
+        risk: stripBidiControls(m?.risk ?? ''),
+      }),
+      redactItem: (m) => ({
+        ...m,
+        subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        summary: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        risk: '',
+      }),
+    });
+    const g0 = sanitizeGroup(payload.groups?.P0);
+    const g1 = sanitizeGroup(payload.groups?.P1);
+    const g2 = sanitizeGroup(payload.groups?.P2);
+    if (!g0.allowed || !g1.allowed || !g2.allowed) return { allowed: false };
+    const commitScan = scanCommitmentItems(policy, payload.outstandingCommitments ?? []);
+    if (!commitScan.allowed) return { allowed: false };
+    const connScan = scanToolItemsEgress({
+      policy,
+      items: payload.connections ?? [],
+      extractText: (c) => [c?.topic, c?.note].filter(Boolean).join('\n'),
+      sanitizeItem: (c) => ({
+        ...c,
+        topic: stripBidiControls(c?.topic ?? ''),
+        note: stripBidiControls(c?.note ?? ''),
+      }),
+      redactItem: (c) => ({
+        ...c,
+        topic: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        note: '',
+      }),
+    });
+    if (!connScan.allowed) return { allowed: false };
+
+    const cleanMessages = [...g0.items, ...g1.items, ...g2.items];
+    const counts = {
+      total: cleanMessages.length,
+      p0: g0.items.length,
+      p1: g1.items.length,
+      p2: g2.items.length,
+    };
+    const derived = computeReportSignals({
+      messages: cleanMessages,
+      actions: actScan.items,
+      counts,
+    });
+    let headline = stripBidiControls(derived.headline ?? '');
+    if (payload.persistedRunId && typeof payload.headline === 'string' && payload.headline) {
+      const headScan = scanToolItemsEgress({
+        policy,
+        items: [{ headline: payload.headline }],
+        extractText: (h) => h.headline,
+        sanitizeItem: (h) => ({ headline: stripBidiControls(h.headline) }),
+        redactItem: () => ({ headline }),
+      });
+      if (!headScan.allowed) return { allowed: false };
+      headline = headScan.items[0]?.headline ?? headline;
+    }
+    return {
+      allowed: true,
+      emptyWindow: counts.total === 0,
+      headline,
+      counts,
+      signals: derived.signals,
+      actions: actScan.items,
+      promotedP2Risks: riskScan.items,
+      groups: { P0: g0.items, P1: g1.items, P2: g2.items },
+      connections: connScan.items,
+      outstandingCommitments: commitScan.items,
+    };
+  }
+
   function buildQueryViewMeta(view, value) {
     if (view === 'status') {
       return {
@@ -451,7 +607,8 @@ export function buildMailTools({
       };
     }
     if (view === 'today') {
-      const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs: clock() });
+      const nowMs = clock();
+      const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs });
       const policy = policyOf();
       const focusScan = scanToolItemsEgress({
         policy,
@@ -469,37 +626,75 @@ export function buildMailTools({
         redactItem: redactMsgSummaryItem,
       });
       if (!unreadScan.allowed) return safetyUnavailableEnvelope();
-      const commitScan = scanToolItemsEgress({
-        policy,
-        items: snap.outstandingCommitments.slice(0, PREVIEW_LIMIT),
-        extractText: (c) => String(c?.title ?? ''),
-        sanitizeItem: (c) => ({
-          id: c.id,
-          title: stripBidiControls(c.title ?? ''),
-          deadlineDate: c.deadlineDate,
-          reminderTier: c.reminderTier,
-          counts: c.counts,
-          canComplete: c.canComplete,
-        }),
-        redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
-      });
-      if (!commitScan.allowed) return safetyUnavailableEnvelope();
+      const dueTodoScan = scanTodoItems(policy, snap.dueTodos);
+      if (!dueTodoScan.allowed) return safetyUnavailableEnvelope();
+      const todayTodoScan = scanTodoItems(policy, snap.views?.today?.todos);
+      if (!todayTodoScan.allowed) return safetyUnavailableEnvelope();
+      const waitingTodoScan = scanTodoItems(policy, snap.views?.waiting?.todos);
+      if (!waitingTodoScan.allowed) return safetyUnavailableEnvelope();
+      const followingTodoScan = scanTodoItems(policy, snap.views?.following?.todos);
+      if (!followingTodoScan.allowed) return safetyUnavailableEnvelope();
+      const allCommitScan = scanCommitmentItems(policy, snap.outstandingCommitments);
+      if (!allCommitScan.allowed) return safetyUnavailableEnvelope();
+      const urgentCommitments = allCommitScan.items.filter((c) => (
+        c.reminderTier === 'overdue'
+        || c.reminderTier === 'due_today'
+        || c.reminderTier === 'd1'
+        || c.reminderTier === 'd3'
+        || c.reminderTier === 'd7'
+      ));
+      const rawBriefing = buildDeterministicBriefing(db, { accountId: access.accountId, sinceHours: 24, nowMs });
+      const safeBriefing = sanitizeBriefingEgress(rawBriefing, policy);
+      if (!safeBriefing.allowed) return safetyUnavailableEnvelope();
       return {
         ok: true,
         view,
-        ...snap,
+        generatedAt: snap.generatedAt,
+        todayDate: snap.todayDate,
+        counts: {
+          ...snap.counts,
+          waitingTodoCount: waitingTodoScan.items.length,
+          followingTodoCount: followingTodoScan.items.length,
+          todayTodoCount: todayTodoScan.items.length,
+          outstandingCommitments: allCommitScan.items.length,
+        },
         focusMessages: focusScan.items,
         todayUnreadMessages: unreadScan.items,
+        dueTodos: dueTodoScan.items,
+        pendingConfirmations: snap.pendingConfirmations,
+        outstandingCommitments: allCommitScan.items.slice(0, PREVIEW_LIMIT),
+        views: {
+          today: {
+            focusMessages: focusScan.items,
+            unreadFallback: unreadScan.items,
+            todos: todayTodoScan.items,
+            urgentCommitments,
+            pendingConfirmations: snap.pendingConfirmations,
+          },
+          waiting: {
+            todos: waitingTodoScan.items,
+            commitments: allCommitScan.items,
+          },
+          following: {
+            todos: followingTodoScan.items,
+          },
+        },
         viewCounts: {
           today:
-            snap.views.today.todos.length
+            todayTodoScan.items.length
             + focusScan.items.length
-            + snap.views.today.urgentCommitments.length
+            + urgentCommitments.length
             + snap.pendingConfirmations.length,
-          waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
-          following: snap.views.following.todos.length,
+          waiting: waitingTodoScan.items.length + allCommitScan.items.length,
+          following: followingTodoScan.items.length,
         },
-        outstandingCommitments: commitScan.items,
+        latestRecalcReceipt: snap.latestRecalcReceipt,
+        briefingSummary: {
+          headline: safeBriefing.headline,
+          emptyWindow: safeBriefing.emptyWindow,
+          counts: safeBriefing.counts,
+          signals: safeBriefing.signals,
+        },
       };
     }
     if (view === 'search') {
@@ -585,70 +780,26 @@ export function buildMailTools({
         }
       }
       const policy = policyOf();
-      const actScan = scanToolItemsEgress({
-        policy,
-        items: payload.actions ?? [],
-        extractText: (a) => [a?.title, a?.subject, a?.summary, a?.risk].filter(Boolean).join('\n'),
-        sanitizeItem: (a) => ({
-          ...a,
-          title: stripBidiControls(a?.title ?? ''),
-          ...(a?.summary !== undefined ? { summary: stripBidiControls(a.summary ?? '') } : {}),
-          ...(a?.risk !== undefined ? { risk: stripBidiControls(a.risk ?? '') } : {}),
-        }),
-        redactItem: (a) => ({
-          ...a,
-          title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
-          ...(a?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
-          ...(a?.risk !== undefined ? { risk: '' } : {}),
-        }),
-      });
-      if (!actScan.allowed) return safetyUnavailableEnvelope();
-      const riskScan = scanToolItemsEgress({
-        policy,
-        items: payload.promotedP2Risks ?? [],
-        extractText: (r) => [r?.title, r?.subject, r?.summary, r?.risk].filter(Boolean).join('\n'),
-        sanitizeItem: (r) => ({ ...r, ...(r?.title !== undefined ? { title: stripBidiControls(r.title ?? '') } : {}), ...(r?.subject !== undefined ? { subject: stripBidiControls(r.subject ?? '') } : {}) }),
-        redactItem: (r) => ({ ...r, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, subject: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
-      });
-      if (!riskScan.allowed) return safetyUnavailableEnvelope();
-      const sanitizeGroup = (arr) => scanToolItemsEgress({
-        policy,
-        items: arr ?? [],
-        extractText: (m) => [m?.subject, m?.summary, m?.risk].filter(Boolean).join('\n'),
-        sanitizeItem: (m) => ({
-          ...m,
-          subject: stripBidiControls(m?.subject ?? ''),
-          summary: stripBidiControls(m?.summary ?? ''),
-          risk: stripBidiControls(m?.risk ?? ''),
-        }),
-        redactItem: (m) => ({
-          ...m,
-          subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
-          summary: DLP_CONFIRM_REDACTED_PLACEHOLDER,
-          risk: '',
-        }),
-      });
-      const g0 = sanitizeGroup(payload.groups?.P0);
-      const g1 = sanitizeGroup(payload.groups?.P1);
-      const g2 = sanitizeGroup(payload.groups?.P2);
-      if (!g0.allowed || !g1.allowed || !g2.allowed) return safetyUnavailableEnvelope();
-      const commitScan = scanToolItemsEgress({
-        policy,
-        items: payload.outstandingCommitments ?? [],
-        extractText: (c) => String(c?.title ?? ''),
-        sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
-        redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
-      });
-      if (!commitScan.allowed) return safetyUnavailableEnvelope();
+      const safeBriefing = sanitizeBriefingEgress(payload, policy);
+      if (!safeBriefing.allowed) return safetyUnavailableEnvelope();
       return {
         ok: true,
         view,
-        ...payload,
-        headline: stripBidiControls(payload.headline ?? ''),
-        actions: actScan.items,
-        promotedP2Risks: riskScan.items,
-        groups: { P0: g0.items, P1: g1.items, P2: g2.items },
-        outstandingCommitments: commitScan.items,
+        ...(payload.mode !== undefined ? { mode: payload.mode } : {}),
+        ...(payload.sinceIso !== undefined ? { sinceIso: payload.sinceIso } : {}),
+        ...(payload.sinceHours !== undefined ? { sinceHours: payload.sinceHours } : {}),
+        persistedRunId: payload.persistedRunId ?? null,
+        reportDate: payload.reportDate ?? null,
+        batchSeq: payload.batchSeq ?? null,
+        emptyWindow: safeBriefing.emptyWindow,
+        headline: safeBriefing.headline,
+        counts: safeBriefing.counts,
+        signals: safeBriefing.signals,
+        actions: safeBriefing.actions,
+        promotedP2Risks: safeBriefing.promotedP2Risks,
+        groups: safeBriefing.groups,
+        connections: safeBriefing.connections,
+        outstandingCommitments: safeBriefing.outstandingCommitments,
       };
     }
     if (view === 'todos') {
@@ -672,8 +823,9 @@ export function buildMailTools({
       status: 'confirmed',
       limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
     });
+    const policy = policyOf();
     const cardScan = scanToolItemsEgress({
-      policy: policyOf(),
+      policy,
       items: cards,
       extractText: (c) => [c?.title, c?.content, c?.summary].filter(Boolean).join('\n'),
       sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
@@ -685,17 +837,56 @@ export function buildMailTools({
       }),
     });
     if (!cardScan.allowed) return safetyUnavailableEnvelope();
-    const rules = listPriorityRules(db, access.accountId).map((r) => ({
+    const rawRules = listPriorityRules(db, access.accountId).map((r) => ({
       id: r.id,
       label: r.label,
       mode: r.mode,
       targetPriority: r.targetPriority,
       enabled: r.enabled,
     }));
-    const result = { ok: true, view, cards: cardScan.items, rules };
+    const ruleScan = scanToolItemsEgress({
+      policy,
+      items: rawRules,
+      extractText: (r) => String(r?.label ?? ''),
+      sanitizeItem: (r) => ({ ...r, label: stripBidiControls(r.label ?? '') }),
+      redactItem: (r) => ({ ...r, label: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+    });
+    if (!ruleScan.allowed) return safetyUnavailableEnvelope();
+    const result = { ok: true, view, cards: cardScan.items, rules: ruleScan.items };
     if (args?.includeTemplates === true) {
       const allTpl = listAllTemplates(db, access.accountId);
-      result.templates = [...allTpl.builtin, ...allTpl.custom];
+      const tplScan = scanToolItemsEgress({
+        policy,
+        items: [...allTpl.builtin, ...allTpl.custom],
+        extractText: (tpl) => [
+          tpl?.name,
+          tpl?.description,
+          tpl?.subjectPrefix,
+          tpl?.bodyTemplate,
+          tpl?.subject,
+          tpl?.body,
+        ].filter(Boolean).join('\n'),
+        sanitizeItem: (tpl) => ({
+          ...tpl,
+          name: stripBidiControls(tpl?.name ?? ''),
+          ...(tpl?.description !== undefined ? { description: stripBidiControls(tpl.description ?? '') } : {}),
+          ...(tpl?.subjectPrefix !== undefined ? { subjectPrefix: stripBidiControls(tpl.subjectPrefix ?? '') } : {}),
+          ...(tpl?.bodyTemplate !== undefined ? { bodyTemplate: stripBidiControls(tpl.bodyTemplate ?? '') } : {}),
+          ...(tpl?.subject !== undefined ? { subject: stripBidiControls(tpl.subject ?? '') } : {}),
+          ...(tpl?.body !== undefined ? { body: stripBidiControls(tpl.body ?? '') } : {}),
+        }),
+        redactItem: (tpl) => ({
+          ...tpl,
+          name: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+          ...(tpl?.description !== undefined ? { description: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          ...(tpl?.subjectPrefix !== undefined ? { subjectPrefix: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          ...(tpl?.bodyTemplate !== undefined ? { bodyTemplate: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          ...(tpl?.subject !== undefined ? { subject: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          ...(tpl?.body !== undefined ? { body: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+        }),
+      });
+      if (!tplScan.allowed) return safetyUnavailableEnvelope();
+      result.templates = tplScan.items;
     }
     return result;
   }

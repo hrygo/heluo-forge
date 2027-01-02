@@ -37322,7 +37322,7 @@ ${payload}` : payload;
         return activeEmbeddedRef;
       }
       releaseActiveEmbeddedRef();
-      const retained = sessionsRef.retain(sessionId, { source: "forgeMail" });
+      const retained = sessionsRef.retain(sessionId, { source: "forgeMail", facets: { conversation: true } });
       activeEmbeddedRef = retained;
       return retained;
     },
