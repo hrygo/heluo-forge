@@ -3,6 +3,7 @@
  * Strictly live DSH tokens, zero bare colors, zero viewport units, corner-shape: round
  * on pills/dots, border: 0 on elevated dialogs/drawers, :hover inside @media (hover: hover). */
 .fmail-root .fmail-workspace-tabs {
+  position: relative;
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
@@ -10,10 +11,34 @@
   padding: 3px;
   border-radius: var(--dsw-radius-md);
   background: var(--fmail-surface-subtle);
+  box-shadow: var(--fmail-inset-well);
   flex-shrink: 0;
 }
 
+.fmail-root .fmail-workspace-tabs .fmail-seg-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: var(--fmail-seg-w, 0px);
+  transform: translate3d(var(--fmail-seg-x, 0px), 0, 0);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-surface);
+  box-shadow: var(--dsw-elevation-soft), var(--fmail-bevel-btn);
+  pointer-events: none;
+  opacity: 0;
+  transition: transform var(--fmail-dur-base) var(--fmail-ease-enter),
+    width var(--fmail-dur-base) var(--fmail-ease-enter),
+    opacity var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-root .fmail-workspace-tabs[data-has-indicator="true"] .fmail-seg-indicator {
+  opacity: 1;
+}
+
 .fmail-root .fmail-workspace-tab {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -39,6 +64,11 @@
   background: var(--fmail-surface);
   color: var(--fmail-text);
   box-shadow: var(--dsw-elevation-soft);
+}
+
+.fmail-root .fmail-workspace-tabs[data-has-indicator="true"] .fmail-workspace-tab[data-active="true"] {
+  background: transparent;
+  box-shadow: none;
 }
 
 .fmail-root .fmail-workspace-tab-badge {
@@ -77,11 +107,13 @@
   font: var(--dsw-font-xxxs-strong-11);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), border-color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+  box-shadow: var(--fmail-bevel-btn);
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), border-color var(--fmail-dur-fast) var(--fmail-ease-state), box-shadow var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
 .fmail-root .fmail-prio-chip:active:not(:disabled) {
   transform: scale(0.98);
+  box-shadow: none;
 }
 
 .fmail-root .fmail-prio-chip[data-active="true"] {
@@ -430,6 +462,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--dsw-radius-lg);
   background: var(--fmail-surface);
+  box-shadow: var(--fmail-bevel-card);
 }
 
 .fmail-root .fmail-wb-stat-head {
@@ -478,6 +511,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--dsw-radius-lg);
   background: var(--fmail-surface);
+  box-shadow: var(--fmail-bevel-card);
   contain: style;
 }
 
@@ -486,6 +520,7 @@
   padding: 14px 16px;
   background: var(--fmail-warn-bg);
   border-color: var(--fmail-warn-border);
+  box-shadow: none;
 }
 
 .fmail-root .fmail-wb-card-title-row {
@@ -536,6 +571,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--dsw-radius-sm);
   background: var(--fmail-surface-subtle);
+  box-shadow: var(--fmail-bevel-chip);
 }
 
 .fmail-root .fmail-wb-item-main {
@@ -575,6 +611,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border-strong);
   border-radius: var(--dsw-radius-sm);
   background: var(--fmail-surface-recessed);
+  box-shadow: var(--fmail-inset-well);
   color: var(--fmail-text);
   font: var(--dsw-font-xs-13);
 }
@@ -804,7 +841,8 @@
   padding: 4px;
   border: 0;
   border-radius: var(--dsw-radius-md);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
@@ -995,7 +1033,8 @@
   padding: 8px 10px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   color: var(--fmail-text);
   display: flex;
@@ -1178,7 +1217,8 @@
   padding: 4px;
   border: 0;
   border-radius: var(--dsw-radius-md);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
@@ -1308,7 +1348,8 @@
   border-radius: 999px;
   corner-shape: round;
   border: 0;
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xxs-strong-12);
   font-variant-numeric: tabular-nums;
@@ -1439,7 +1480,7 @@
 
 .fmail-right-pane-isolation {
   font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   white-space: nowrap;
 }
 
@@ -2337,6 +2378,28 @@
   }
 }
 
+@container fmail-root (max-width: 1320px) {
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-todos-layout[data-has-evidence="true"],
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-today-cockpit,
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-evidence-drawer,
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-today-detail {
+    position: static;
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-rail-btn {
+    width: auto;
+  }
+}
+
 /* Scheduled briefing card & read-only shortcut catalog (F10 / F19) */
 .fmail-root .fmail-schedule-card-compact,
 .fmail-settings .fmail-schedule-card-compact {
@@ -2870,7 +2933,7 @@
 .fmail-root .fmail-kb-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font: var(--fmail-font-meta);
 }
 
 .fmail-root .fmail-kb-md-table th,
@@ -2878,6 +2941,10 @@
   padding: 4px 8px;
   border: var(--fmail-hairline) solid var(--fmail-border);
   text-align: left;
+}
+
+.fmail-root .fmail-kb-md-table th {
+  font-weight: 500;
 }
 
 .fmail-root .fmail-safe-list-chip {

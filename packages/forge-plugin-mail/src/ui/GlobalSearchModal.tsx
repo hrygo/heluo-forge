@@ -4,6 +4,7 @@ import { IconPaperclip, IconReply, IconSearch, IconSparkles } from './icons.tsx'
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import type { MailDetail, MailPriority, MailSharedStore, MailTriageState } from './types.ts';
 
 type SearchScope = 'all' | 'mail' | 'todo' | 'knowledge';
@@ -148,6 +149,7 @@ export function GlobalSearchModal({
 }: GlobalSearchModalProps) {
   const [query, setQuery] = React.useState('');
   const [scope, setScope] = React.useState<SearchScope>('all');
+  const scopeTabIndicator = useSegmentedIndicator<HTMLDivElement>(scope);
   const [sort, setSort] = React.useState<SearchSort>('recent');
   const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [hasAttachment, setHasAttachment] = React.useState(false);
@@ -506,7 +508,8 @@ export function GlobalSearchModal({
 
           <div className="fmail-search-controls">
             {!readOnly ? (
-              <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
+              <div ref={scopeTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
+                {scopeTabIndicator.indicator}
                 {(() => {
                   const mailCnt = result?.domainCounts?.mail ?? result?.mail.length ?? null;
                   const todoCnt = result?.domainCounts?.todos ?? result?.todos.length ?? null;

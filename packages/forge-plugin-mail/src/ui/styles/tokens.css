@@ -17,6 +17,7 @@
   --fmail-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
   --fmail-skeleton: var(--dsw-alias-bg-skeleton);
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
+  --fmail-glass-surface: var(--fui-surface-glass, color-mix(in srgb, var(--dsw-alias-bg-layer-2) 80%, transparent));
   --fmail-priority-p0: var(--dsw-alias-state-error-primary);
   --fmail-priority-p1: var(--dsw-alias-state-warn-primary);
   --fmail-priority-p2: transparent;
@@ -25,6 +26,8 @@
   --fmail-capacity-warn: var(--dsw-alias-state-warn-primary);
   --fmail-embedded-chat-width: 420px;
   --fmail-compose-width: clamp(420px, 46cqi, 600px);
+  --fmail-seg-x: 0px;
+  --fmail-seg-w: 0px;
   --fmail-diff-add-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
   --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
@@ -78,7 +81,15 @@
   --fmail-dur-skeleton: var(--fui-dur-skeleton, 1600ms);
   --fmail-dur-spin: var(--fui-dur-spin, 800ms);
   --fmail-dur-delay-loader: var(--fui-dur-delay-loader, 150ms);
-  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent));
+  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 76%, transparent), inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 46%, transparent));
+  --fmail-bevel-btn: var(--fui-bevel-control, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 68%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent));
+  --fmail-bevel-primary: var(--fui-bevel-primary, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 22%, transparent), 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent));
+  --fmail-bevel-accent: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 56%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  --fmail-bevel-card: var(--fui-bevel-card, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 64%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 14%, transparent));
+  --fmail-bevel-chip: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 66%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 12%, transparent);
+  --fmail-bevel-kbd: var(--fui-bevel-kbd, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 75%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--dsw-alias-border-l3) 75%, transparent), 0 1px 1px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 16%, transparent));
+  --fmail-inset-well: var(--fui-inset-well, inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent), 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 65%, transparent));
+  --fmail-btn-sheen: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 22%, transparent), color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent));
   --fmail-ease-enter: var(--fui-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
   --fmail-ease-exit: var(--fui-ease-exit, cubic-bezier(0.4, 0, 1, 1));
   --fmail-ease-state: var(--fui-ease-state, var(--ds-ease-in-out));
@@ -114,9 +125,14 @@
 .fmail-user-ref-chip,
 .fmail-header-utility,
 .fmail-assistant-actions,
-.fmail-context-menu {
+.fmail-context-menu,
+.fmail-ws-mark {
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
+  --fmail-glass-surface: var(--fui-surface-glass, color-mix(in srgb, var(--dsw-alias-bg-layer-2) 80%, transparent));
   --fmail-hairline: 0.5px;
+  --fmail-text-tertiary: color-mix(in srgb, var(--dsw-alias-label-secondary) 72%, var(--dsw-alias-label-tertiary));
+  --fmail-accent-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-compose-width: clamp(420px, 46cqi, 600px);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-shadow-sm: 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 28%, transparent);
@@ -130,11 +146,46 @@
   --fmail-dur-skeleton: var(--fui-dur-skeleton, 1600ms);
   --fmail-dur-spin: var(--fui-dur-spin, 800ms);
   --fmail-dur-delay-loader: var(--fui-dur-delay-loader, 150ms);
-  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent));
+  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 76%, transparent), inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 46%, transparent));
+  --fmail-bevel-btn: var(--fui-bevel-control, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 68%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent));
+  --fmail-bevel-primary: var(--fui-bevel-primary, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 22%, transparent), 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent));
+  --fmail-bevel-accent: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 56%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  --fmail-bevel-card: var(--fui-bevel-card, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 64%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 14%, transparent));
+  --fmail-bevel-chip: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 66%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 12%, transparent);
+  --fmail-bevel-kbd: var(--fui-bevel-kbd, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 75%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--dsw-alias-border-l3) 75%, transparent), 0 1px 1px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 16%, transparent));
+  --fmail-inset-well: var(--fui-inset-well, inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 18%, transparent), 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 65%, transparent));
+  --fmail-btn-sheen: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 22%, transparent), color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent));
   --fmail-ease-enter: var(--fui-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
   --fmail-ease-exit: var(--fui-ease-exit, cubic-bezier(0.4, 0, 1, 1));
   --fmail-ease-state: var(--fui-ease-state, var(--ds-ease-in-out));
   interpolate-size: allow-keywords;
+}
+
+body[data-ds-dark-theme] .fmail-root,
+body[data-ds-dark-theme] .fmail-settings,
+body[data-ds-dark-theme] .fmail-capsule,
+body[data-ds-dark-theme] .fmail-quick-overlay-layer,
+body[data-ds-dark-theme] .fmail-global-toast,
+body[data-ds-dark-theme] .fmail-right-pane,
+body[data-ds-dark-theme] .fmail-chat-card,
+body[data-ds-dark-theme] .fmail-auth-card,
+body[data-ds-dark-theme] .fmail-input-dock,
+body[data-ds-dark-theme] .fmail-composer-dock,
+body[data-ds-dark-theme] .fmail-user-ref-chip,
+body[data-ds-dark-theme] .fmail-header-utility,
+body[data-ds-dark-theme] .fmail-assistant-actions,
+body[data-ds-dark-theme] .fmail-context-menu,
+body[data-ds-dark-theme] .fmail-ws-mark {
+  --fmail-glass-surface: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 76%, transparent);
+  --fmail-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent), inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  --fmail-bevel-btn: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
+  --fmail-bevel-primary: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-bg-base) 14%, transparent), 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 56%, transparent);
+  --fmail-bevel-accent: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 40%, transparent);
+  --fmail-bevel-card: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent), 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 36%, transparent);
+  --fmail-bevel-chip: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent), 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 34%, transparent);
+  --fmail-bevel-kbd: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--dsw-alias-bg-mask-1) 60%, transparent), 0 1px 1px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 42%, transparent);
+  --fmail-inset-well: inset 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 48%, transparent), 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+  --fmail-btn-sheen: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent), transparent);
 }
 
 @keyframes fmail-disclosure-in {
@@ -323,14 +374,46 @@
 
 .fmail-root strong,
 .fmail-root b,
+.fmail-root th,
 .fmail-settings strong,
 .fmail-settings b,
+.fmail-settings th,
+.fmail-capsule strong,
+.fmail-capsule b,
+.fmail-capsule th,
+.fmail-quick-overlay-layer strong,
+.fmail-quick-overlay-layer b,
+.fmail-quick-overlay-layer th,
+.fmail-global-toast strong,
+.fmail-global-toast b,
+.fmail-global-toast th,
 .fmail-right-pane strong,
 .fmail-right-pane b,
+.fmail-right-pane th,
 .fmail-chat-card strong,
 .fmail-chat-card b,
-.fmail-quick-overlay-layer strong,
-.fmail-quick-overlay-layer b {
+.fmail-chat-card th,
+.fmail-auth-card strong,
+.fmail-auth-card b,
+.fmail-auth-card th,
+.fmail-input-dock strong,
+.fmail-input-dock b,
+.fmail-input-dock th,
+.fmail-composer-dock strong,
+.fmail-composer-dock b,
+.fmail-composer-dock th,
+.fmail-user-ref-chip strong,
+.fmail-user-ref-chip b,
+.fmail-user-ref-chip th,
+.fmail-header-utility strong,
+.fmail-header-utility b,
+.fmail-header-utility th,
+.fmail-assistant-actions strong,
+.fmail-assistant-actions b,
+.fmail-assistant-actions th,
+.fmail-context-menu strong,
+.fmail-context-menu b,
+.fmail-context-menu th {
   font-weight: 500;
 }
 
@@ -435,10 +518,22 @@
   .fmail-chat-row-btn:active:not(:disabled),
   .fmail-chat-pill-btn:active:not(:disabled),
   .fmail-dock-chip-btn:active:not(:disabled),
-  .fmail-dock-chip-remove:active:not(:disabled) {
+  .fmail-dock-chip-remove:active:not(:disabled),
+  .fmail-root .fmail-inline-link:active:not(:disabled),
+  .fmail-settings .fmail-inline-link:active:not(:disabled),
+  .fmail-root .fmail-contact-chip:active:not(:disabled),
+  .fmail-root .fmail-compose-tpl-pill:active:not(:disabled),
+  .fmail-embedded-chat-starter-card:active:not(:disabled),
+  .fmail-root .fmail-attachment-chip:active {
     transform: none !important;
   }
+  .fmail-root .fmail-seg-indicator,
+  .fmail-settings .fmail-seg-indicator {
+    transition-duration: 0.01ms !important;
+  }
   .fmail-root .fmail-contact-drawer,
+  .fmail-root .fmail-attachments-subhint,
+  .fmail-root .fmail-attachments-list,
   .fmail-root .fmail-thread-list,
   .fmail-root .fmail-entity-popover,
   .fmail-root .fmail-batch-bar,
@@ -453,6 +548,8 @@
   .fmail-root .fmail-wb-drawer-backdrop,
   .fmail-root .fmail-wb-drawer,
   .fmail-root .fmail-compose-panel,
+  .fmail-embedded-chat-pane,
+  .fmail-embedded-chat-session-menu,
   .fmail-root .fmail-toast,
   .fmail-root .fmail-folder-menu,
   .fmail-root .fmail-filter-popover,

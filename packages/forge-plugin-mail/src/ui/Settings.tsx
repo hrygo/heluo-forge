@@ -27,6 +27,7 @@ import {
 } from './types.ts';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import { useInlineConfirm } from './use-inline-confirm.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 
 export interface SettingsProps {
   store: MailSharedStore;
@@ -153,6 +154,7 @@ function formatCustomOabLabel(sec: number): string {
 export function Settings({ store }: SettingsProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [activeTab, setActiveTab] = React.useState<SettingsTabId>('general');
+  const settingsTabIndicator = useSegmentedIndicator<HTMLDivElement>(activeTab);
   const [settings, setSettings] = React.useState<MailSettings>({
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
@@ -1191,11 +1193,13 @@ export function Settings({ store }: SettingsProps) {
       {connected ? (
         <>
           <div
+            ref={settingsTabIndicator.containerRef}
             className="fmail-settings-tabs"
             role="tablist"
             aria-label="邮件设置分类"
             data-testid="fmail-settings-tabs"
           >
+            {settingsTabIndicator.indicator}
             {SETTINGS_TABS.map((tab, index) => {
               const selected = activeTab === tab.id;
               return (

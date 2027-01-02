@@ -38,6 +38,7 @@ import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useModalFocus } from './use-modal-focus.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import {
   authCopyFor,
   resolveMailAccess,
@@ -363,6 +364,7 @@ export function App({
   const [reconcileDrawerOpen, setReconcileDrawerOpen] = React.useState(false);
   const [linkedDialogRequest, setLinkedDialogRequest] = React.useState<{ messageId: string; nonce: number } | null>(null);
   const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
+  const workspaceTabIndicator = useSegmentedIndicator<HTMLElement>(activeTab);
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
   const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React.useState<'knowledge' | 'rules' | 'templates' | undefined>(undefined);
@@ -1290,6 +1292,9 @@ export function App({
       store.announce('该草稿正在发送处理中，暂不可编辑');
       return false;
     }
+    if (store.getSnapshot().embeddedChat?.open) {
+      store.closeEmbeddedChat?.();
+    }
     setComposeDraft(res.data);
     return true;
   }, [store]);
@@ -1298,6 +1303,9 @@ export function App({
     if (composeDraftRef.current) {
       store.announce('请先保存或收起当前草稿');
       return;
+    }
+    if (store.getSnapshot().embeddedChat?.open) {
+      store.closeEmbeddedChat?.();
     }
     if (kind === 'new' && !sourceMessageId) {
       // Lazy creation: never persist blank drafts on opening compose via button or 'c' shortcut.
@@ -2502,7 +2510,8 @@ export function App({
             <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
           </div>
           {canBrowseLocal ? (
-            <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
+            <nav ref={workspaceTabIndicator.containerRef} className="fmail-workspace-tabs" aria-label="工作台视图切换">
+              {workspaceTabIndicator.indicator}
               {([
                 ['mail', '收发箱', IconInbox, 0],
                 ['today', '今日聚焦', IconSunFocus, todayAlertCount],
@@ -2612,6 +2621,10 @@ export function App({
                 const cur = store.getSnapshot().embeddedChat;
                 if (cur?.open) {
                   store.closeEmbeddedChat?.();
+                  return;
+                }
+                if (composeDraftRef.current && typeof window !== 'undefined' && window.innerWidth < 1440) {
+                  store.announce('请先保存或收起当前草稿，再展开小原对话');
                   return;
                 }
                 if (cur?.sessionId && cur?.workspaceId && cur?.status !== 'recovery') {

@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { DSH_PALETTES, LIVE_DSW_TOKENS } from '@heluo/forge-ui/tokens';
+import { DSH_DARK_PALETTE, DSH_LIGHT_PALETTE, DSH_PALETTES, LIVE_DSW_TOKENS } from '@heluo/forge-ui/tokens';
 import {
   assertAccessibilityAndIme,
   assertDualThemeWcagContrast,
@@ -13,6 +13,9 @@ import {
   assertNoTechnicalJargon,
   assertStyleLifecycleDisposal,
   assertZeroBareColors,
+  contrastRatio,
+  parseCssAliases,
+  resolveColorExpression,
 } from '@heluo/forge-ui/testing';
 
 const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -256,4 +259,123 @@ test('bundled client CSS pairs -webkit-backdrop-filter and keeps L3 elevation + 
   assert.doesNotMatch(layoutCss, /\.fmail-topbar-spacer\s*\{[^}]*height:\s*100%/u);
   assert.match(layoutCss, /@container\s+fmail-root\s*\(max-width:\s*720px\)\s*\{[\s\S]*\.fmail-topbar-spacer\s*\{[^}]*display:\s*none/u);
   assert.match(layoutCss, /\.fmail-search-input::-webkit-search-cancel-button[\s\S]*appearance:\s*none/u);
+});
+
+test('UI craftsmanship convergence: exhaustive WCAG AA >= 4.5:1 foreground contrast, integer token font scale, full portal strong/th <= 500 reset, and zero TSX bare color literals', () => {
+  const cssFiles = readdirSync(CSS_DIR).filter((name) => name.endsWith('.css')).sort();
+  const tokensCss = readFileSync(join(CSS_DIR, 'tokens.css'), 'utf8');
+  const fuiTokensCss = readFileSync(join(PKG_ROOT, '../forge-ui/src/tokens.css'), 'utf8');
+  const aliases = parseCssAliases(`${fuiTokensCss}\n${tokensCss}`);
+
+  const compositeOver = (fg, bg) => {
+    const a = fg[3] ?? 1;
+    if (a >= 1) return fg;
+    return [
+      fg[0] * a + bg[0] * (1 - a),
+      fg[1] * a + bg[1] * (1 - a),
+      fg[2] * a + bg[2] * (1 - a),
+      1,
+    ];
+  };
+
+  const lBase = resolveColorExpression('var(--dsw-alias-bg-base)', DSH_LIGHT_PALETTE, aliases);
+  const lSubtle = compositeOver(resolveColorExpression('var(--fmail-surface-subtle)', DSH_LIGHT_PALETTE, aliases), lBase);
+  const dSurface = resolveColorExpression('var(--dsw-alias-bg-layer-2)', DSH_DARK_PALETTE, aliases);
+
+  const lowContrast = [];
+  for (const file of cssFiles) {
+    const src = readFileSync(join(CSS_DIR, file), 'utf8');
+    // 1. Zero fractional pixel font-size or <1em relative font-size
+    assert.doesNotMatch(src, /\bfont-size:\s*\d+\.\d+px\b/u, `${file} must not use fractional px font-size`);
+    assert.doesNotMatch(src, /\bfont-size:\s*0\.\d+em\b/u, `${file} must not use sub-1em relative font-size`);
+
+    // 2. Exhaustive foreground color >= 4.5:1 in both Light and Dark themes
+    const lines = src.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = /^\s*color:\s*([^;]+);/u.exec(lines[i]);
+      if (!m) continue;
+      const expr = m[1].trim();
+      if (expr === 'inherit' || expr === 'currentColor' || expr === 'transparent') continue;
+      let sel = '';
+      for (let k = i; k >= 0; k -= 1) {
+        if (lines[k].includes('{')) {
+          sel = lines.slice(Math.max(0, k - 1), k + 1).map((s) => s.trim()).join(' ');
+          break;
+        }
+      }
+      // Inverse foreground sits on primary dark fill / accent solid fill (18.9:1 / 18.08:1)
+      if (expr === 'var(--fmail-accent-text)' || expr === 'var(--dsw-alias-label-primary-foreground)') continue;
+      const lFg = compositeOver(resolveColorExpression(expr, DSH_LIGHT_PALETTE, aliases), lSubtle);
+      const dFg = compositeOver(resolveColorExpression(expr, DSH_DARK_PALETTE, aliases), dSurface);
+      const lRatio = Number(contrastRatio(lFg, lSubtle).toFixed(2));
+      const dRatio = Number(contrastRatio(dFg, dSurface).toFixed(2));
+      if (lRatio < 4.5 || dRatio < 4.5) {
+        lowContrast.push(`${file}:${i + 1} (${sel}) expr=${expr} light=${lRatio} dark=${dRatio}`);
+      }
+    }
+  }
+  assert.deepEqual(lowContrast, [], `foreground color contrast < 4.5:1 detected:\n${lowContrast.join('\n')}`);
+
+  // 3. Zero hardcoded hex/rgb/rgba/hsl color literals in any UI TSX/TS module
+  const uiDir = join(PKG_ROOT, 'src/ui');
+  for (const name of readdirSync(uiDir).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))) {
+    const stripped = readFileSync(join(uiDir, name), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.doesNotMatch(
+      stripped,
+      /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/u,
+      `${name} must derive colors from DSH_PALETTES / host tokens instead of hardcoded literals`,
+    );
+    if (name === 'AttachmentLightbox.tsx') {
+      assert.doesNotMatch(stripped, /\bfont:\s*0\.\d+em\b|\bfont-size:\s*0\.\d+em\b/u, 'AttachmentLightbox markdown preview must not use sub-1em font size');
+      assert.ok(stripped.includes('strong,b{font-weight:500;}'), 'AttachmentLightbox markdown preview must enforce strong/b font-weight 500');
+    }
+  }
+
+  // 4. All 14 scoped roots reset strong/b/th to font-weight 500
+  for (const rootCls of [
+    '.fmail-root',
+    '.fmail-settings',
+    '.fmail-capsule',
+    '.fmail-quick-overlay-layer',
+    '.fmail-global-toast',
+    '.fmail-right-pane',
+    '.fmail-chat-card',
+    '.fmail-auth-card',
+    '.fmail-input-dock',
+    '.fmail-composer-dock',
+    '.fmail-user-ref-chip',
+    '.fmail-header-utility',
+    '.fmail-assistant-actions',
+    '.fmail-context-menu',
+  ]) {
+    assert.ok(tokensCss.includes(`${rootCls} strong`), `tokens.css must reset ${rootCls} strong font-weight to 500`);
+    assert.ok(tokensCss.includes(`${rootCls} th`), `tokens.css must reset ${rootCls} th font-weight to 500`);
+  }
+
+  // 5. Dual-theme frosted glass edge, subtle 2.5D tactile tokens, containing-block safety, and sliding segmented motion
+  const darkIdx = tokensCss.indexOf('body[data-ds-dark-theme]');
+  assert.ok(darkIdx > 0, 'tokens.css must define body[data-ds-dark-theme] override for glass/rim/bevel tokens');
+  const lightTokens = tokensCss.slice(0, darkIdx);
+  const darkTokens = tokensCss.slice(darkIdx);
+  assert.match(lightTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary-foreground/u, 'Light --fmail-elevated-rim must derive bright highlight from label-primary-foreground');
+  assert.match(darkTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary\b/u, 'Dark --fmail-elevated-rim must derive bright highlight from label-primary');
+  for (const tok of ['--fmail-glass-surface', '--fmail-bevel-btn', '--fmail-bevel-primary', '--fmail-bevel-card', '--fmail-bevel-chip', '--fmail-bevel-kbd', '--fmail-inset-well']) {
+    assert.ok(lightTokens.includes(`${tok}:`), `tokens.css Light base must declare ${tok}`);
+    assert.ok(darkTokens.includes(`${tok}:`), `tokens.css Dark override must declare ${tok}`);
+  }
+  const clientJs = readFileSync(join(PKG_ROOT, 'lib/client.js'), 'utf8');
+  assert.ok(clientJs.includes('-webkit-backdrop-filter: blur(20px) saturate(145%)'), 'bundled client CSS must pair -webkit-backdrop-filter for leaf frosted-glass surfaces');
+  const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
+  const composeCss = readFileSync(join(CSS_DIR, 'compose.css'), 'utf8');
+  const workbenchCss = readFileSync(join(CSS_DIR, 'workbench.css'), 'utf8');
+  // Fixed-containing-block safety: ancestors hosting position:fixed descendants must not carry backdrop-filter.
+  assert.doesNotMatch(layoutCss, /\.fmail-root\s*\{[^}]*backdrop-filter/u, '.fmail-root must not carry backdrop-filter');
+  assert.doesNotMatch(composeCss, /\.fmail-compose-panel\s*\{[^}]*backdrop-filter/u, '.fmail-compose-panel must not carry backdrop-filter');
+  assert.doesNotMatch(workbenchCss, /\.fmail-wb-drawer\s*\{[^}]*backdrop-filter/u, '.fmail-wb-drawer must not carry backdrop-filter');
+  assert.doesNotMatch(layoutCss, /\.fmail-embedded-chat-session-menu\s*\{[^}]*corner-shape:\s*round/u, 'R12 session menu must preserve host superellipse curvature');
+  assert.ok(workbenchCss.includes('.fmail-seg-indicator'), 'workbench.css must style progressive sliding segmented indicator');
+  assert.ok(layoutCss.includes('.fmail-settings-tabs .fmail-seg-indicator'), 'layout.css must style settings sliding segmented indicator');
+  assert.ok(readdirSync(uiDir).includes('use-segmented-indicator.tsx'), 'use-segmented-indicator.tsx must exist');
 });

@@ -35,7 +35,13 @@ test('forge-ui tokens.css and patterns.css pass live token, zero bare color, geo
     '--fui-dur-skeleton',
     '--fui-dur-spin',
     '--fui-dur-delay-loader',
+    '--fui-surface-glass',
     '--fui-elevated-rim',
+    '--fui-bevel-control',
+    '--fui-bevel-primary',
+    '--fui-bevel-card',
+    '--fui-bevel-kbd',
+    '--fui-inset-well',
     '--fui-ease-enter',
     '--fui-ease-exit',
     '--fui-ease-state',
@@ -47,6 +53,14 @@ test('forge-ui tokens.css and patterns.css pass live token, zero bare color, geo
   }
   assert.ok(tokensCss.includes('interpolate-size: allow-keywords;'));
   assert.ok(patternsCss.includes('overscroll-behavior: contain;'));
+  // Dual-theme optical rim: Light base uses white primary-foreground, Dark override uses light label-primary.
+  const darkIdx = tokensCss.indexOf('body[data-ds-dark-theme]');
+  assert.ok(darkIdx > 0, 'tokens.css must define body[data-ds-dark-theme] override for glass/rim/bevel tokens');
+  const lightSection = tokensCss.slice(0, darkIdx);
+  const darkSection = tokensCss.slice(darkIdx);
+  assert.match(lightSection, /--fui-elevated-rim:\s*inset 0 1px 0 color-mix\(in srgb, var\(--dsw-alias-label-primary-foreground\)/u);
+  assert.match(darkSection, /--fui-elevated-rim:\s*inset 0 1px 0 color-mix\(in srgb, var\(--dsw-alias-label-primary\)/u);
+  assert.ok(patternsCss.includes('backdrop-filter: blur(20px) saturate(145%);'), 'leaf floating surfaces must enable frosted glass');
 });
 
 test('FUI_SEMANTIC_TOKENS matches base tokens.css declarations 1:1 and parseCssAliases isolates @media overrides', () => {

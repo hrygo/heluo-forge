@@ -89,11 +89,11 @@ flowchart TB
 
 宿主内插件样式**禁止**裸写 Hex、`rgb()`/`rgba()` 与废弃/伪造变量（品牌图形常量块除外，须在守卫中显式白名单剥离）。核心 `--fui-*` 令牌由 `packages/forge-ui/src/tokens.css` 在 `.fui-scope` / `[data-fui-scope]` 下统一提供（与 `@heluo/forge-ui/tokens` 导出的 `FUI_SEMANTIC_TOKENS` 逐项 1:1 校验，且同时导出类型声明供 TypeScript 直接默认导入）：
 
-- **表面层**：`--fui-surface-base`（主画布）、`--fui-surface-recessed`（凹陷工具/侧栏）、`--fui-surface-subtle`（弱强调）、`--fui-surface-card`（内容/设置卡片）、`--fui-surface-hover`、`--fui-surface-active`、`--fui-surface-elevated`（浮层，配 `border: 0` + elevation）、`--fui-surface-skeleton`。
+- **表面层**：`--fui-surface-base`（主画布）、`--fui-surface-recessed`（凹陷工具/侧栏）、`--fui-surface-subtle`（弱强调）、`--fui-surface-card`（内容/设置卡片）、`--fui-surface-hover`、`--fui-surface-active`、`--fui-surface-elevated`（浮层，配 `border: 0` + elevation）、`--fui-surface-glass`（叶级浮层半透明磨砂材质，配 `backdrop-filter: blur(20px) saturate(145%)` 与双主题 `--fui-elevated-rim` 折射高光边）、`--fui-surface-skeleton`。
 - **文字层**：`--fui-ink-primary`、`--fui-ink-secondary`、`--fui-ink-tertiary`（`72% secondary + 28% tertiary`，双模式正文元数据达标）、`--fui-ink-muted`（仅大号/禁用/装饰）、`--fui-ink-on-primary`。
 - **状态层**：`--fui-ink-{accent,success,warn,danger}`（混色达标文字）与 `--fui-tint-{accent,success,warn,danger}`（`10%` 语义浅底，`warn` 为 `12%`）、`--fui-border-{accent,success,warn,danger}`。
 - **头像色板**：`--fui-avatar-{0..5}-{bg,fg}`，由业务/状态 Token 混色派生，确定性哈希绑定实体，零 Hex 双模式自适应。
-- **遮罩与阴影**：`--fui-backdrop`、`--fui-shadow-sm`、`--fui-shadow`、`--fui-elevation-panel`、`--fui-elevation-prominent`、`--fui-elevation-soft`。
+- **遮罩、阴影与微 2.5D 触感**：`--fui-backdrop`、`--fui-shadow-sm`、`--fui-shadow`、`--fui-elevation-panel`、`--fui-elevation-prominent`、`--fui-elevation-soft`、`--fui-elevated-rim`（浅色混 `--dsw-alias-label-primary-foreground` 亮白、深色混 `--dsw-alias-label-primary` 柔白的双主题毛玻璃折射顶边）、`--fui-bevel-{control,primary,card,kbd}`（控件/主按钮/卡片/键帽微 2.5D 棱边）与 `--fui-inset-well`（输入槽与分段轨道微内凹）。
 - **几何与边框**：`--dsw-radius-xs (4px)`、`sm (8px)`、`md (12px)`、`lg (16px)`、`xl (20px)`、`panel (28px)`；扁平中性边框 `0.5px solid var(--dsw-alias-border-l3|l4)`，配合 `@media (max-resolution: 1.5dppx)` 切至 `1px` + `--dsw-alias-border-l2`。
 
 ### 2.3 排版、曲线、动效与滚动条铁律

@@ -199,7 +199,8 @@
   overscroll-behavior: contain;
   border: 0;
   border-radius: var(--fui-radius-md);
-  background: var(--fui-surface-elevated);
+  background: var(--fui-surface-glass);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);
   animation: fui-fade-in var(--fui-dur-fast) var(--fui-ease-enter);
 }
@@ -544,6 +545,7 @@
   border-radius: var(--fui-radius-md);
   background: var(--fui-surface-recessed);
   border: var(--fui-hairline) solid var(--fui-border-subtle);
+  box-shadow: var(--fui-inset-well);
 }
 
 .fui-scope .fui-segmented-item,
@@ -696,6 +698,7 @@
   border-radius: var(--fui-radius-xl);
   border: var(--fui-hairline) solid var(--fui-card-border);
   background: var(--fui-surface-card);
+  box-shadow: var(--fui-bevel-card);
 }
 
 .fui-scope .fui-settings-card-head,
@@ -747,12 +750,14 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);
+  box-shadow: var(--fui-bevel-control);
+  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), box-shadow var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);
 }
 
 .fui-scope .fui-capsule:active:not(:disabled),
 [data-fui-scope] .fui-capsule:active:not(:disabled) {
   transform: scale(0.98);
+  box-shadow: none;
 }
 
 .fui-scope .fui-quick-overlay-layer,
@@ -780,7 +785,8 @@
   width: min(380px, 100%);
   border: 0;
   border-radius: var(--fui-radius-lg);
-  background: var(--fui-surface-elevated);
+  background: var(--fui-surface-glass);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);
   overflow: hidden;
   display: flex;
@@ -920,7 +926,8 @@
   font: var(--fui-font-meta-strong);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), border-color var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);
+  box-shadow: var(--fui-bevel-control);
+  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), border-color var(--fui-dur-fast) var(--fui-ease-state), box-shadow var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);
 }
 
 .fui-scope .fui-btn[data-size="md"],
@@ -934,6 +941,7 @@
 .fui-scope .fui-btn:active:not(:disabled),
 [data-fui-scope] .fui-btn:active:not(:disabled) {
   transform: scale(0.98);
+  box-shadow: none;
 }
 
 .fui-scope .fui-btn[data-variant="primary"],
@@ -941,6 +949,7 @@
   background: var(--dsw-alias-button-primary-fill);
   border-color: var(--dsw-alias-button-primary-fill);
   color: var(--fui-ink-on-primary);
+  box-shadow: var(--fui-bevel-primary);
 }
 
 .fui-scope .fui-btn[data-variant="ghost"],
@@ -949,6 +958,7 @@
 [data-fui-scope] .fui-btn[data-variant="toolbar"] {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
 }
 
 .fui-scope .fui-btn[data-variant="danger"],
@@ -982,6 +992,11 @@
   background: var(--fui-surface-base);
   color: var(--fui-ink-primary);
   font: var(--fui-font-ui);
+}
+
+.fui-scope .fui-input:not([readonly]),
+[data-fui-scope] .fui-input:not([readonly]) {
+  box-shadow: var(--fui-inset-well);
 }
 
 .fui-scope .fui-input[readonly],
@@ -1058,7 +1073,8 @@
   border: 0;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--fui-surface-elevated);
+  background: var(--fui-surface-glass);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--fui-elevation-prominent), var(--fui-elevated-rim);
   animation: fui-modal-in var(--fui-dur-base) var(--fui-ease-enter);
 }
@@ -1081,7 +1097,8 @@
   padding: 10px 14px;
   border: 0;
   border-radius: var(--fui-radius-lg);
-  background: var(--fui-surface-elevated);
+  background: var(--fui-surface-glass);
+  backdrop-filter: blur(20px) saturate(145%);
   color: var(--fui-ink-primary);
   font: var(--fui-font-ui);
   box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);
@@ -1183,6 +1200,7 @@
   color: var(--fui-ink-secondary);
   font-family: var(--fui-font-mono);
   font-variant-numeric: tabular-nums;
+  box-shadow: var(--fui-bevel-kbd);
 }
 
 .fui-scope .fui-menu,
@@ -1205,7 +1223,8 @@
   padding: 6px;
   border: 0;
   border-radius: var(--fui-radius-md);
-  background: var(--fui-surface-elevated);
+  background: var(--fui-surface-glass);
+  backdrop-filter: blur(20px) saturate(145%);
   color: var(--fui-ink-primary);
   box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);
 }

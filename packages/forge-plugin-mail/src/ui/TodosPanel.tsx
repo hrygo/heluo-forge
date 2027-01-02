@@ -5,6 +5,7 @@ import { formatByteSize } from './format-utils.ts';
 import { IconCheckCircle, IconPlus, IconReply, IconSparkles, IconX } from './icons.tsx';
 import { decodeHtmlEntities } from './text-utils.ts';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
+import { useSegmentedIndicator } from './use-segmented-indicator.tsx';
 import type { MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -95,6 +96,7 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
   const [commitments, setCommitments] = React.useState<OutstandingCommitment[]>([]);
   const [counts, setCounts] = React.useState<TodoStatusCounts | null>(null);
   const [statusFilter, setStatusFilter] = React.useState<'open' | 'waiting' | 'done' | 'dismissed' | 'all'>('open');
+  const statusTabIndicator = useSegmentedIndicator<HTMLDivElement>(statusFilter);
   const [priorityFilter, setPriorityFilter] = React.useState<'all' | 'high' | 'normal' | 'low'>('all');
   const [plannedFilter, setPlannedFilter] = React.useState<'all' | 'today' | 'unplanned'>('all');
   const [filterOpen, setFilterOpen] = React.useState(false);
@@ -827,7 +829,8 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
             </div>
           </div>
           <div className="fmail-page-header-actions">
-            <div className="fmail-workspace-tabs" role="tablist" aria-label="待办状态筛选">
+            <div ref={statusTabIndicator.containerRef} className="fmail-workspace-tabs" role="tablist" aria-label="待办状态筛选">
+              {statusTabIndicator.indicator}
               {([
                 ['open', '待办（含等待）'],
                 ['waiting', '外发跟进'],

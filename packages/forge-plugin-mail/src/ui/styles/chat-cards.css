@@ -14,6 +14,7 @@
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-settings-card-fill);
+  box-shadow: var(--fmail-bevel-card);
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xs-13);
   line-height: 1.5;
@@ -22,6 +23,7 @@
 .fmail-auth-card[data-compact="true"] {
   border: 0;
   background: transparent;
+  box-shadow: none;
   padding: 6px 4px;
 }
 
@@ -145,17 +147,20 @@
   font: var(--dsw-font-xxs-12);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+  box-shadow: var(--fmail-bevel-btn);
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), box-shadow var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
 .fmail-chat-btn:active:not(:disabled) {
   transform: scale(0.98);
+  box-shadow: none;
 }
 
 .fmail-chat-btn[data-variant="primary"] {
   border-color: transparent;
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
+  box-shadow: var(--fmail-bevel-primary);
 }
 
 .fmail-chat-btn:disabled {
@@ -566,7 +571,8 @@
 .fmail-send-card .fmail-suggest-menu {
   border: 0;
   border-radius: var(--dsw-radius-md);
-  background: var(--fmail-overlay);
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   padding: 4px;
   overflow-y: auto;
@@ -594,7 +600,7 @@
 
 .fmail-send-card .fmail-suggest-item mark {
   background: transparent;
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--fmail-accent-fg);
   font-weight: 500;
 }
 
@@ -673,6 +679,7 @@
   border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--fmail-inset-well);
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xxs-12);
 }
@@ -764,7 +771,7 @@
 .fmail-action-card[data-phase="created"] .fmail-action-card-icon,
 .fmail-action-card[data-phase="reconciled"] .fmail-action-card-icon {
   background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
-  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 64%, var(--dsw-alias-label-primary));
+  color: var(--fmail-success-text);
 }
 
 .fmail-action-card-summary {
@@ -815,7 +822,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-label-secondary));
+  color: var(--fmail-success-text);
   font: var(--dsw-font-xxxs-11);
 }
 
@@ -867,5 +874,5 @@
 
 .fmail-auth-pill[data-tone="muted"] {
   background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
 }
