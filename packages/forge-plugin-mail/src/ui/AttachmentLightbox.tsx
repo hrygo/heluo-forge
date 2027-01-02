@@ -1572,10 +1572,12 @@ export function AttachmentLightbox({
               // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
               // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
               // on Host %PDF magic-byte + active-markup checks, Client Content-Type check, and forced Blob MIME.
+              // Keep `blob:` URL (over same-origin URL) to preserve Content-Type validation and fallback error handling;
+              // hide thumbnail nav pane on officeKit previews and fit width so wide spreadsheets do not clip right edges.
               <iframe
                 className="fmail-lightbox-pdf"
                 title={displayAttachment.fileName}
-                src={blobUrl}
+                src={showingOfficeKitPdf ? `${blobUrl}#navpanes=0&view=FitH` : `${blobUrl}#view=FitH`}
                 referrerPolicy="no-referrer"
               />
             ) : textContent !== null ? (

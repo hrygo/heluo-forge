@@ -1245,15 +1245,19 @@
 .fmail-root .fmail-attachments-list {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 6px;
 }
 
 .fmail-root .fmail-attachment-chip {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   max-width: 100%;
-  padding: 4px 8px;
+  min-width: 0;
+  padding: 5px 8px;
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--fmail-radius-xs);
   background: var(--fmail-surface);
@@ -1261,8 +1265,15 @@
   font: var(--fmail-font-meta);
 }
 
+.fmail-root .fmail-attachment-chip > .fmail-badge,
+.fmail-root .fmail-attachment-chip > .fmail-inline-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .fmail-root .fmail-attachment-name {
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: min(140px, 100%);
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
