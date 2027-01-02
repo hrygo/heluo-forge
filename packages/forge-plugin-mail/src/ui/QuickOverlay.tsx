@@ -86,6 +86,51 @@ function findQuickFixedContainingBlock(el: Element | null): HTMLElement | null {
 }
 
 /**
+ * Resolve the host chat composer frame containing the mail capsule so the
+ * quick overlay left-aligns with the chat input box (matching dsh-mail),
+ * falling back to the capsule element itself when no composer frame is found.
+ */
+export function measureQuickOverlayAnchorElementRect(
+  capsuleEl: {
+    getBoundingClientRect?: () => { left: number; top: number; bottom: number; width: number; height: number };
+    parentElement?: {
+      parentElement?: unknown;
+      querySelector?: (selector: string) => unknown;
+      getBoundingClientRect?: () => { left: number; top: number; bottom: number; width: number; height: number };
+    } | null;
+  } | null,
+): { left: number; top: number; bottom: number; width: number; height: number } | null {
+  if (!capsuleEl || typeof capsuleEl.getBoundingClientRect !== 'function') return null;
+  const capsuleRect = capsuleEl.getBoundingClientRect();
+  if (!capsuleRect || (capsuleRect.width === 0 && capsuleRect.height === 0)) return null;
+
+  type AncestorLike = {
+    parentElement?: AncestorLike | null;
+    querySelector?: (selector: string) => unknown;
+    getBoundingClientRect?: () => { left: number; top: number; bottom: number; width: number; height: number };
+  };
+  let curr = (capsuleEl.parentElement ?? null) as AncestorLike | null;
+  let composerRect: { left: number; top: number; bottom: number; width: number; height: number } | null = null;
+  let fallbackRect: { left: number; top: number; bottom: number; width: number; height: number } | null = null;
+  for (let depth = 0; curr && depth < 8; depth += 1) {
+    const hasEditor = typeof curr.querySelector === 'function'
+      && Boolean(curr.querySelector('textarea, [contenteditable="true"], [role="textbox"]'));
+    if (typeof curr.getBoundingClientRect === 'function') {
+      const r = curr.getBoundingClientRect();
+      if (r && r.width >= 260 && r.height >= 44 && r.height <= 460 && hasEditor) {
+        composerRect = r;
+        break;
+      }
+      if (!fallbackRect && r && r.width >= 320 && r.height >= 52 && r.height <= 340) {
+        fallbackRect = r;
+      }
+    }
+    curr = curr.parentElement ?? null;
+  }
+  return composerRect ?? fallbackRect ?? capsuleRect;
+}
+
+/**
  * Pure anchor geometry resolver for QuickOverlay (both unpinned & pinned):
  * - Offsets by the actual fixed containing block when ancestors establish one.
  * - Uses hysteresis on above/below flip so resizing or multiline composer growth never jitters.
@@ -397,9 +442,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
       const vh = viewportHeight ?? (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
       const anchorEl = document.querySelector('[data-fmail-capsule-anchor="true"]') as HTMLElement | null;
-      const anchorRect = anchorEl && typeof anchorEl.getBoundingClientRect === 'function'
-        ? anchorEl.getBoundingClientRect()
-        : null;
+      const anchorRect = measureQuickOverlayAnchorElementRect(anchorEl);
       const fixedBlock = layerRef.current ? findQuickFixedContainingBlock(layerRef.current) : null;
       const containingBlockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
         ? fixedBlock.getBoundingClientRect()
@@ -564,7 +607,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     setActionNote('当前无法访问剪贴板，请选中下方文本手动复制');
   }, []);
 
-  const handoffItem = React.useCallback(async (target: QuickSummaryItem) => {
+  const handoffItem = React.useCallback(async (target: QuickSummaryItem, forceNewSession = false) => {
     setActionNote('');
     setActionTarget(null);
     setHandoffDraftText('');
@@ -597,6 +640,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
           spamState: 'clean',
           guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
           mode: 'read',
+          ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
         })
         : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
       setActionNote(
@@ -622,13 +666,18 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     }
   }, [pinned, store]);
 
-  const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number]) => {
+  const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number], forceNewSession = false) => {
     setActionNote('');
     setActionTarget(null);
     setHandoffDraftText('');
     if (card.kind === 'prompt') {
       const outcome = typeof store.handoffToSession === 'function'
-        ? await store.handoffToSession({ prompt: card.prompt, shortPrompt: card.prompt, source: 'quick-overlay' })
+        ? await store.handoffToSession({
+          prompt: card.prompt,
+          shortPrompt: card.prompt,
+          source: 'quick-overlay',
+          ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
+        })
         : (await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable');
       const okEmbedded = outcome === 'embedded' || outcome === 'session';
       setActionNote(
@@ -649,7 +698,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       setActionNote('请先选择一封邮件后再执行安全交接');
       return;
     }
-    await handoffItem(target);
+    await handoffItem(target, forceNewSession);
   }, [handoffItem, pinned, selectedIndex, store, visibleItems]);
 
   const togglePinned = React.useCallback(() => {
@@ -1198,8 +1247,8 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                                 aria-label="问小原 · 总结或拟稿"
                                 title="问小原 · 总结或拟稿"
                                 onClick={(event) => {
-                                  event.stopPropagation();
-                                  void handoffItem(item);
+                                  event?.stopPropagation?.();
+                                  void handoffItem(item, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey));
                                 }}
                               >
                                 <IconSparkles size={11} />
@@ -1237,7 +1286,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                       key={card.key}
                       type="button"
                       className="fmail-quick-prompt-card"
-                      onClick={() => void runQuickPrompt(card)}
+                      onClick={(event) => void runQuickPrompt(card, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                     >
                       <span className="fmail-quick-prompt-card-icon" aria-hidden="true">
                         {renderPromptIcon(card.icon, 14)}
@@ -1304,7 +1353,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                         type="button"
                         className="fmail-quick-bento-card fmail-quick-bento-chip"
                         title={card.desc}
-                        onClick={() => void runQuickPrompt(card)}
+                        onClick={(event) => void runQuickPrompt(card, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                       >
                         <span className="fmail-quick-prompt-card-icon fmail-quick-bento-icon" aria-hidden="true">
                           {renderPromptIcon(card.icon, 12)}
@@ -1323,7 +1372,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                         key={card.key}
                         type="button"
                         className={index === 0 ? 'fmail-quick-bento-card fmail-quick-bento-card-hero' : 'fmail-quick-bento-card'}
-                        onClick={() => void runQuickPrompt(card)}
+                        onClick={(event) => void runQuickPrompt(card, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                       >
                         <span className="fmail-quick-prompt-card-icon fmail-quick-bento-icon" aria-hidden="true">
                           {renderPromptIcon(card.icon, 13)}

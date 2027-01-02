@@ -587,15 +587,11 @@ test('Settings keeps Save disabled until dirty and maps a service failure to a p
   assert.equal(save.props.disabled, true, 'Save is disabled before the loaded form becomes dirty');
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval').length, 0);
   await act(async () => {
-    buttonByText(renderer, '自定义秒数').props.onClick();
-  });
-  const syncInput = renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval');
-  assert.ok(syncInput);
-  await act(async () => {
-    syncInput.props.onChange({ target: { value: '30' } });
+    buttonByText(renderer, '每 3 分钟').props.onClick();
   });
   save = buttonByText(renderer, '保存设置');
   assert.equal(save.props.disabled, false);
+  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-settings-sticky-bar' }));
   await act(async () => {
     await save.props.onClick();
     await settle();
@@ -6796,13 +6792,10 @@ test('Wave 5 UX: Settings presets + knowledge link, Briefing N/5 breakdown, and 
     const conflictText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-settings-legacy-conflict' }));
     assert.equal(conflictText.includes('dsh-mail'), false);
     assert.ok(conflictText.includes('旧版外部邮件扩展'));
-    // Expand custom inputs via toggle links.
-    await act(async () => {
-      buttonByText(renderer, '自定义秒数').props.onClick();
-      buttonByText(renderer, '自定义通讯录秒数').props.onClick();
-    });
-    assert.ok(renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval'));
-    assert.ok(renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-oab-interval'));
+    // User-facing Settings omits raw engineering seconds/ms inputs and toggle links.
+    assert.equal(buttonByText(renderer, '自定义秒数'), undefined);
+    assert.equal(buttonByText(renderer, '自定义通讯录秒数'), undefined);
+    assert.equal(buttonByText(renderer, '自定义毫秒'), undefined);
     // Navigate to 知识与规则.
     await act(async () => {
       renderer.root.findByProps({ 'data-testid': 'fmail-settings-open-knowledge' }).props.onClick();

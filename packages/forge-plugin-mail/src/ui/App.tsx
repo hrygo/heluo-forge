@@ -1166,6 +1166,7 @@ export function App({
             spamState: message.spamState,
             guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
             mode: 'read',
+            sessionPolicy: forceNewSession ? 'new' : 'auto',
             ...(forceNewSession ? { forceNewSession: true } : {}),
           })
           : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
@@ -1629,6 +1630,7 @@ export function App({
               spamState: msg.spamState,
               guidanceText: '已附带邮件引用并填入提问草稿 · 请确认后发送',
               mode: 'read',
+              sessionPolicy: 'append_current',
               source: 'context-menu',
             })
             : await store.handoffToChatDraft?.(handoffPayload) ?? 'unavailable';
@@ -2640,13 +2642,31 @@ export function App({
                       error: null,
                     });
                     try {
-                      const nextSid = await embeddedChatBridge.connectWorkspace(ws.workspaceId);
+                      const wsSessions = embeddedChatBridge.listWorkspaceSessions(ws.workspaceId);
+                      let preferredSid: string | null = null;
+                      let resumed = false;
+                      const activeCleanDetail = detail && detail.spamState === 'clean' ? detail : null;
+                      if (activeCleanDetail) {
+                        const link = await store.getMessageSessionLink?.(activeCleanDetail.id);
+                        if (link?.sessionId && wsSessions.some((s) => s.sessionId === link.sessionId)) {
+                          preferredSid = link.sessionId;
+                          resumed = true;
+                        }
+                      }
+                      const nextSid = preferredSid ?? await embeddedChatBridge.connectWorkspace(ws.workspaceId);
+                      const matchedSummary = wsSessions.find((s) => s.sessionId === nextSid);
+                      const attachDetail = activeCleanDetail && (resumed || matchedSummary?.blank === true);
                       store.setEmbeddedChatState?.({
                         open: true,
                         sessionId: nextSid,
                         workspaceId: ws.workspaceId,
                         workspaceTitle: ws.title,
-                        resumed: false,
+                        ...(attachDetail ? {
+                          linkedMessageId: activeCleanDetail.id,
+                          linkedFolderId: activeCleanDetail.folderId ?? null,
+                          linkedSubject: activeCleanDetail.subject || '（无主题）',
+                        } : {}),
+                        resumed,
                         status: 'ready',
                         error: null,
                       });
@@ -2791,7 +2811,7 @@ export function App({
           onOpenTodos={() => setActiveTab('todos')}
           onGoMail={() => setActiveTab('mail')}
           onGoDrafts={showDrafts}
-          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onHandoffToChat={isConnected ? ((msg, forceNewSession = false) => void handleHandoffToChat(msg, false, forceNewSession)) : undefined}
         />
       ) : effectiveTab === 'todos' ? (
         <TodosPanel
@@ -2800,7 +2820,7 @@ export function App({
           syncVersion={syncVersion}
           onOpenMessage={openMessageFromOtherView}
           onPlanChanged={() => setSyncVersion((v) => v + 1)}
-          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onHandoffToChat={isConnected ? ((msg, forceNewSession = false) => void handleHandoffToChat(msg, false, forceNewSession)) : undefined}
           onComposeFollowUp={isConnected ? ((msg) => void openDraftFor('reply', msg.id)) : undefined}
         />
       ) : effectiveTab === 'knowledge' ? (
@@ -2812,7 +2832,7 @@ export function App({
           currentMailSender={detail?.from?.name || detail?.from?.email}
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
-          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onHandoffToChat={isConnected ? ((msg, forceNewSession = false) => void handleHandoffToChat(msg, false, forceNewSession)) : undefined}
           onTryTemplateInCompose={isConnected ? ((tpl) => {
             if (composeDraftRef.current) {
               store.announce('请先保存或收起当前草稿');
@@ -3249,7 +3269,7 @@ export function App({
             threadItems={threadItems}
             onSelectThreadMessage={(id) => void openMessage(id)}
             handoffBusy={handoffBusy}
-            onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+            onHandoffToChat={isConnected ? ((msg, forceNewSession = false) => void handleHandoffToChat(msg, false, forceNewSession)) : undefined}
             hasPrev={hasPrevMessage}
             hasNext={hasNextMessage}
             onPrev={hasPrevMessage ? () => {
@@ -3413,7 +3433,7 @@ export function App({
           setActiveTab('knowledge');
           setFocusCardId(cardId ?? null);
         }}
-        onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+        onHandoffToChat={isConnected ? ((msg, forceNewSession = false) => void handleHandoffToChat(msg, false, forceNewSession)) : undefined}
         onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
       />
 

@@ -422,6 +422,209 @@
   border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
 }
 
+.fmail-chat-card-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fmail-send-card-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-send-card-close:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-send-card-actions-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fmail-send-card-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fmail-send-card-line[data-editable="true"] {
+  cursor: pointer;
+  border-radius: var(--dsw-radius-xs);
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+
+@media (hover: hover) {
+  .fmail-send-card-close:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .fmail-send-card-line[data-editable="true"]:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+/* Scoped RecipientPicker styles when embedded inside chat-stream send card */
+.fmail-send-card .fmail-field-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fmail-send-card .fmail-field-label {
+  flex: 0 0 42px;
+  padding-top: 6px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-send-card .fmail-picker {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.fmail-send-card .fmail-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.fmail-send-card .fmail-chip-list:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: var(--fmail-focus-glow);
+}
+
+.fmail-send-card .fmail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-ref-chip-border);
+  background: var(--fmail-ref-chip-bg);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+.fmail-send-card .fmail-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-send-card .fmail-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.fmail-send-card .fmail-chip-input {
+  flex: 1 1 110px;
+  min-width: 90px;
+  height: 22px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.fmail-send-card .fmail-suggest-menu {
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--fmail-overlay);
+  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.fmail-send-card .fmail-suggest-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fmail-send-card .fmail-suggest-item[data-active="true"] {
+  background: var(--fmail-ref-chip-bg);
+}
+
+.fmail-send-card .fmail-suggest-item mark {
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font-weight: 500;
+}
+
+.fmail-send-card .fmail-suggest-email {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+.fmail-send-card .fmail-suggest-empty {
+  padding: 8px 10px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-send-card .fmail-field-error {
+  margin-top: 3px;
+  font: var(--dsw-font-xxxs-11);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+}
+
+@media (hover: hover) {
+  .fmail-send-card .fmail-suggest-item:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .fmail-send-card .fmail-chip-remove:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
 .fmail-send-card-meta-box {
   display: flex;
   flex-direction: column;

@@ -676,15 +676,22 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
     display: none;
   }
   .fmail-root .fmail-topbar .fmail-btn {
-    min-height: 28px;
-    height: 28px;
-    padding: 0 7px;
+    min-height: 30px;
+    height: 30px;
+    padding: 0 9px;
     font: var(--fmail-font-meta-strong);
   }
   .fmail-root .fmail-topbar .fmail-btn-icon {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
     padding: 0;
+  }
+  .fmail-root .fmail-topbar .fmail-topbar-ai-btn {
+    min-height: 30px;
+    height: 30px;
+    padding: 0 11px;
   }
 }
 
@@ -1149,6 +1156,12 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   color: var(--fmail-text);
 }
 
+.fmail-settings-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .fmail-settings-page-title {
   margin: 0;
   display: inline-flex;
@@ -1158,6 +1171,194 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   font-weight: 500;
   letter-spacing: -0.015em;
   color: var(--fmail-text);
+}
+
+.fmail-settings-page-subtitle {
+  margin: 0;
+  font: var(--fmail-font-meta);
+  color: var(--fmail-text-muted);
+}
+
+.fmail-settings-hero-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.fmail-settings-hero-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.fmail-settings-hero-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fmail-settings-hero-actions {
+  flex-shrink: 0;
+}
+
+.fmail-settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--fmail-radius-lg);
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-recessed);
+  overflow-x: auto;
+}
+
+.fmail-settings-tab {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--fmail-radius-md);
+  background: transparent;
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-ui-strong);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease),
+    color var(--fmail-dur-fast) var(--fmail-ease),
+    box-shadow var(--fmail-dur-fast) var(--fmail-ease);
+}
+
+@media (hover: hover) {
+  .fmail-settings-tab:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
+}
+
+.fmail-settings-tab[data-active="true"] {
+  background: var(--fmail-surface);
+  color: var(--fmail-text);
+  box-shadow: var(--fmail-shadow-sm);
+}
+
+.fmail-settings-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-accent-bg);
+  color: var(--fmail-accent-fg);
+  font: var(--fmail-font-caption-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-settings-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fmail-settings-tabpanel[hidden] {
+  display: none;
+}
+
+.fmail-settings-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fmail-settings-char-count {
+  flex-shrink: 0;
+  font: var(--fmail-font-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-settings-session-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--fmail-radius-md);
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-subtle);
+}
+
+.fmail-settings-session-guide-title {
+  font: var(--fmail-font-meta-strong);
+  font-weight: 500;
+  color: var(--fmail-text);
+}
+
+.fmail-settings-session-guide-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: var(--fmail-font-meta);
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-settings-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border);
+}
+
+.fmail-diag-oab-row {
+  margin-top: 4px;
+}
+
+.fmail-settings-sticky-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border-radius: var(--fmail-radius-lg);
+  border: 0;
+  background: var(--fmail-overlay);
+  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
+}
+
+.fmail-settings-sticky-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--fmail-font-ui-strong);
+  font-weight: 500;
+  color: var(--fmail-text);
+}
+
+.fmail-settings-sticky-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-accent);
 }
 
 .fmail-settings-card {
@@ -1911,7 +2112,42 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 /* ── In-page embedded XiaoYuan chat pane & default workspace settings (F28–F30) ── */
 
-.fmail-topbar-ai-btn[data-active="true"] {
+.fmail-topbar .fmail-btn-toolbar {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 11px;
+}
+
+.fmail-topbar .fmail-btn-icon.fmail-btn-toolbar {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+
+.fmail-topbar .fmail-topbar-ai-btn {
+  min-height: 34px;
+  height: 34px;
+  min-width: 78px;
+  padding: 0 13px;
+  gap: 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface);
+  color: var(--fmail-text);
+}
+
+@media (hover: hover) {
+  .fmail-topbar .fmail-topbar-ai-btn:hover:not(:disabled) {
+    background: var(--fmail-ai-action-bg);
+    border-color: var(--fmail-accent-border);
+    color: var(--fmail-accent-fg);
+  }
+}
+
+.fmail-topbar .fmail-topbar-ai-btn[data-active="true"] {
   background: var(--fmail-accent-bg);
   border-color: var(--fmail-accent-border);
   color: var(--fmail-accent-fg);

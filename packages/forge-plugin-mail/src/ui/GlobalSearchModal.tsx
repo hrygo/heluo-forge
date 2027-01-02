@@ -130,7 +130,7 @@ export interface GlobalSearchModalProps {
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenTodos: (todoId?: string) => void;
   onOpenKnowledge: (cardId?: string) => void;
-  onHandoffToChat?: (message: MailDetail) => void;
+  onHandoffToChat?: (message: MailDetail, forceNewSession?: boolean) => void;
   onReply?: (messageId: string) => void;
 }
 
@@ -344,7 +344,7 @@ export function GlobalSearchModal({
     }
   };
 
-  const handleHandoffSelected = async (messageId: string) => {
+  const handleHandoffSelected = async (messageId: string, forceNewSession = false) => {
     if (!onHandoffToChat || readOnly || handoffBusy) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusy(true);
@@ -357,7 +357,7 @@ export function GlobalSearchModal({
           setHandoffError('垃圾或未完成安全检查的邮件不可发送给小原');
           return;
         }
-        onHandoffToChat(res.data);
+        onHandoffToChat(res.data, forceNewSession);
         onClose();
       } else {
         setHandoffError('加载原邮件详情失败，请稍后重试');
@@ -897,7 +897,7 @@ export function GlobalSearchModal({
                           aria-label="问小原 · 总结或拟稿"
                           title="问小原 · 总结或拟稿"
                           disabled={handoffBusy}
-                          onClick={() => void handleHandoffSelected(activeMail.id)}
+                          onClick={(event) => void handleHandoffSelected(activeMail.id, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                         >
                           <IconSparkles size={12} />
                           <span>{handoffBusy ? '检查中…' : '小原'}</span>

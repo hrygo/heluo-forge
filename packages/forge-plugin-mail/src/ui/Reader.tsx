@@ -111,7 +111,7 @@ export interface ReaderProps {
   onSelectThreadMessage?: (messageId: string) => void;
   handoffBusy?: boolean;
   hasLinkedSession?: boolean;
-  onHandoffToChat?: (message: MailDetail) => void;
+  onHandoffToChat?: (message: MailDetail, forceNewSession?: boolean) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
   positionIndex?: number;
@@ -1031,7 +1031,7 @@ export function Reader({
                 aria-label={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}
                 title={hasLinkedSession ? '问小原 · 继续讨论' : '问小原 · 总结或拟稿'}
                 disabled={handoffBusy}
-                onClick={() => onHandoffToChat(message)}
+                onClick={(event) => onHandoffToChat(message, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
               >
                 <IconSparkles size={13} />
                 <span>{handoffBusy ? '检查中…' : '小原'}</span>

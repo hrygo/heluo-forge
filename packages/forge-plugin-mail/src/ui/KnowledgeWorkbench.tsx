@@ -58,6 +58,25 @@ const KIND_RAIL_ITEMS: Array<{ key: 'all' | KnowledgeCard['kind']; label: string
   { key: 'contact_note', label: '联系人备注' },
 ];
 
+export function stripRawMarkdownSyntax(input: string): string {
+  return String(input ?? '')
+    .replace(/\r\n/gu, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !/^[-*_]{3,}$/u.test(line))
+    .map((line) => line
+      .replace(/^#{1,6}\s*/u, '')
+      .replace(/^>\s*/u, '')
+      .replace(/^[-*+]\s+/u, '· ')
+      .replace(/\*\*([^*\n]+)\*\*/gu, '$1')
+      .replace(/`([^`\n]+)`/gu, '$1')
+      .replace(/^[“”"'`]+|[“”"'`]+$/gu, '')
+      .trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
 function formatShortCardDate(iso?: string): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
@@ -263,7 +282,7 @@ export interface KnowledgeWorkbenchProps {
   currentMailSender?: string;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onOpenSettings?: () => void;
-  onHandoffToChat?: (message: MailDetail) => void;
+  onHandoffToChat?: (message: MailDetail, forceNewSession?: boolean) => void;
   onTryTemplateInCompose?: (draft: { subjectPrefix: string; text: string }) => void;
 }
 
@@ -995,8 +1014,57 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         className="fmail-btn fmail-btn-compact"
                         aria-label="问小原 · 延伸问答"
                         title="问小原 · 延伸问答"
-                        onClick={() => {
-                          const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
+                        onClick={(event) => {
+                          const forceNewSession = Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey);
+                          const wireCardTitle = String(selectedCard.title || '邮件知识卡片')
+                            .replace(/[\r\n]+/gu, ' ')
+                            .replace(/\[/gu, '(')
+                            .replace(/\]/gu, ')')
+                            .trim()
+                            .slice(0, 120) || '邮件知识卡片';
+                          const cleanSummary = stripRawMarkdownSyntax(selectedCard.summary).slice(0, 240);
+                          const plainPrompt = cleanSummary
+                            ? `请结合知识卡片「${wireCardTitle}」协助我处理后续工作（摘要：${cleanSummary}）。`
+                            : `请结合知识卡片「${wireCardTitle}」协助我处理后续工作。`;
+                          if (selectedCard.status === 'confirmed' && selectedCard.id) {
+                            const knowledgeRef = `forge-mail:knowledge:${selectedCard.id}`;
+                            const shortPrompt = '请结合这条邮件知识卡片协助我处理后续工作。';
+                            const refSpec = {
+                              source: 'forge-mail',
+                              ref: knowledgeRef,
+                              label: wireCardTitle,
+                              appearance: 'file' as const,
+                              clipboardText: `知识卡片：${wireCardTitle}`,
+                            };
+                            const refPrompt = `@[${wireCardTitle}](${knowledgeRef}) ${shortPrompt}`;
+                            if (typeof store.handoffToSession === 'function') {
+                              void store.handoffToSession({
+                                prompt: refPrompt,
+                                shortPrompt,
+                                reference: refSpec,
+                                ...(selectedCard.sourceMessageId ? {
+                                  messageId: selectedCard.sourceMessageId,
+                                  ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
+                                  subject: selectedCard.sourceSubject || selectedCard.title,
+                                  spamState: 'clean',
+                                } : {}),
+                                guidanceText: '已附带知识卡片引用并填入提问草稿 · 请确认后发送',
+                                mode: 'read',
+                                ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
+                              }).then((outcome) => store.announce(
+                                outcome === 'embedded'
+                                  ? '已在右侧小原对话填入知识卡片引用草稿'
+                                  : '已将知识卡片引用发送给小原草稿',
+                              ));
+                            } else {
+                              void Promise.resolve(store.handoffToChatDraft?.({
+                                prompt: refPrompt,
+                                shortPrompt,
+                                reference: refSpec,
+                              })).then(() => store.announce('已将知识卡片引用发送给小原草稿'));
+                            }
+                            return;
+                          }
                           if (typeof store.handoffToSession === 'function') {
                             const hasSource = Boolean(selectedCard.sourceMessageId);
                             const wireTitle = String(selectedCard.sourceSubject || selectedCard.title)
@@ -1007,9 +1075,9 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                               .slice(0, 120) || '关联邮件';
                             const mailRef = selectedCard.sourceMessageId ? `forge-mail:msg:${selectedCard.sourceMessageId}` : undefined;
                             void store.handoffToSession({
-                              prompt: text,
+                              prompt: plainPrompt,
                               ...(hasSource && mailRef ? {
-                                shortPrompt: `请结合这条知识卡片「${selectedCard.title}」与所附原邮件协助我处理后续工作。`,
+                                shortPrompt: `请结合知识卡片「${wireCardTitle}」与所附原邮件协助我处理后续工作。`,
                                 reference: {
                                   source: 'forge-mail',
                                   ref: mailRef,
@@ -1023,17 +1091,18 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                                 spamState: 'clean',
                                 guidanceText: '已附带邮件引用并填入知识卡片草稿 · 请确认后发送',
                               } : {
-                                shortPrompt: `请结合知识卡片「${selectedCard.title}」协助我处理后续工作。`,
+                                shortPrompt: plainPrompt,
                                 guidanceText: '已填入知识卡片草稿 · 请确认后发送',
                               }),
                               mode: 'read',
+                              ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
                             }).then((outcome) => store.announce(
                               outcome === 'embedded'
                                 ? '已在右侧小原对话填入知识卡片草稿'
                                 : '已将知识卡片发送给小原草稿',
                             ));
                           } else {
-                            void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片发送给小原草稿'));
+                            void Promise.resolve(store.handoffToChatDraft?.(plainPrompt)).then(() => store.announce('已将知识卡片发送给小原草稿'));
                           }
                         }}
                       >
@@ -1290,7 +1359,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                                 data-variant="accent"
                                 aria-label="问小原 · 总结或拟稿"
                                 title="问小原 · 总结或拟稿"
-                                onClick={() => onHandoffToChat(provenanceState.message!)}
+                                onClick={(event) => onHandoffToChat(provenanceState.message!, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                               >
                                 <IconSparkles size={12} />
                                 <span>小原</span>

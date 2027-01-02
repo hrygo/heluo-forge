@@ -450,6 +450,19 @@ export function MailEmbeddedChatPane({
     });
   };
 
+  // When the currently open embedded session is still blank (no messages sent yet),
+  // smoothly follow the newly selected clean email so the user doesn't have to click manually.
+  React.useEffect(() => {
+    if (!open || status !== 'ready' || !currentSessionSummary?.blank) return;
+    if (!activeMessage || !activeMessage.id || activeMessage.spamState === 'spam') return;
+    if (activeMessage.id === embedded?.linkedMessageId) return;
+    store.setEmbeddedChatState?.({
+      linkedMessageId: activeMessage.id,
+      linkedFolderId: activeMessage.folderId ?? null,
+      linkedSubject: activeMessage.subject || '（无主题）',
+    });
+  }, [activeMessage, currentSessionSummary?.blank, embedded?.linkedMessageId, open, status, store]);
+
   const canSwitchToActiveMessage = Boolean(
     activeMessage
     && activeMessage.spamState !== 'spam'
