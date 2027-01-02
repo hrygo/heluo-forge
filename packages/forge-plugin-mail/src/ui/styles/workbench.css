@@ -168,13 +168,13 @@
   position: relative;
   flex: 0 0 auto;
   z-index: var(--fui-z-local-overlay, 30);
-  margin: 4px 8px 6px;
-  padding: 5px 8px;
+  margin: 6px 10px;
+  padding: 5px 10px;
   border: 0;
-  border-radius: var(--dsw-radius-md);
-  background: var(--fmail-floating-island-bg);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-glass-surface);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
   color: var(--fmail-text);
   font-variant-numeric: tabular-nums;
@@ -704,7 +704,7 @@
 }
 
 .fmail-root .fmail-modal.fmail-search-modal {
-  width: min(820px, calc(100% - 32px));
+  width: min(880px, calc(100% - 32px));
   max-height: min(640px, calc(100% - 80px));
   display: flex;
   flex-direction: column;
@@ -720,7 +720,7 @@
 
 .fmail-root .fmail-search-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(240px, 0.85fr);
+  grid-template-columns: minmax(260px, 0.95fr) minmax(320px, 1.05fr);
   gap: 12px;
   flex: 1;
   min-height: 0;
@@ -1909,8 +1909,14 @@
   align-items: start;
 }
 
-.fmail-root .fmail-todos-layout[data-has-evidence="true"] {
+.fmail-root .fmail-todos-layout[data-has-evidence="true"],
+.fmail-root .fmail-todos-layout[data-has-items="true"] {
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+}
+
+.fmail-root .fmail-evidence-placeholder {
+  gap: 6px;
+  background: var(--fmail-surface-recessed);
 }
 
 .fmail-root .fmail-todos-main {
@@ -1918,6 +1924,34 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+.fmail-root .fmail-todos-main .fmail-wb-item {
+  flex-wrap: wrap;
+}
+
+.fmail-root .fmail-todos-main .fmail-wb-item-main {
+  flex: 1 1 220px;
+}
+
+.fmail-root .fmail-todos-main .fmail-wb-item > .fmail-batch-actions {
+  margin-left: auto;
+}
+
+.fmail-root .fmail-row-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  transition: opacity var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-wb-item:not(:hover):not(:focus-within):not([data-selected="true"]):not(:has(.fmail-snooze-popover)) .fmail-row-hover-actions,
+  .fmail-root .fmail-today-rail .fmail-wb-item:not(:hover):not(:focus-within):not([data-selected="true"]):not(:has(.fmail-snooze-popover)) > .fmail-batch-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .fmail-root .fmail-todos-group {
@@ -2244,12 +2278,17 @@
 }
 
 @container fmail-root (max-width: 860px) {
-  .fmail-root .fmail-todos-layout[data-has-evidence="true"] {
+  .fmail-root .fmail-todos-layout[data-has-evidence="true"],
+  .fmail-root .fmail-todos-layout[data-has-items="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .fmail-root .fmail-evidence-drawer {
     position: static;
+  }
+
+  .fmail-root .fmail-evidence-placeholder {
+    display: none;
   }
 }
 
@@ -2328,7 +2367,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 20px;
+  padding: 0;
 }
 
 .fmail-root .fmail-linked-actions-list {
@@ -2380,9 +2419,14 @@
 
 @container fmail-root (max-width: 1320px) {
   .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-todos-layout[data-has-evidence="true"],
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-todos-layout[data-has-items="true"],
   .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-today-cockpit,
   .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-shell {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-evidence-placeholder {
+    display: none;
   }
 
   .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-evidence-drawer,

@@ -711,6 +711,14 @@ export function MailEmbeddedChatPane({
             </div>
           ) : canRenderNative && heldRef ? (
             <>
+              <div className="fmail-embedded-chat-slot-wrap">
+                <SessionProvider session={heldRef}>
+                  {renderSlot('forge.mail.embedded.conversation', {
+                    headline,
+                    onWorkspaceSelected: handleWorkspaceSelected,
+                  })}
+                </SessionProvider>
+              </div>
               {(currentSessionSummary?.blank || !currentSessionSummary) ? (
                 <div className="fmail-embedded-chat-starter-grid" aria-label="快捷起始卡片">
                   {STARTER_PROMPTS.map((item) => (
@@ -726,14 +734,6 @@ export function MailEmbeddedChatPane({
                   ))}
                 </div>
               ) : null}
-              <div className="fmail-embedded-chat-slot-wrap">
-                <SessionProvider session={heldRef}>
-                  {renderSlot('forge.mail.embedded.conversation', {
-                    headline,
-                    onWorkspaceSelected: handleWorkspaceSelected,
-                  })}
-                </SessionProvider>
-              </div>
               {embedded?.linkedMessageId && currentSessionSummary && !currentSessionSummary.blank ? (
                 <div className="fmail-embedded-chat-starters fmail-embedded-chat-anchored-chips" aria-label="快捷提问">
                   {STARTER_PROMPTS.map((item) => (

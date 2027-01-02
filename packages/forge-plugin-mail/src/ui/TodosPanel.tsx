@@ -696,27 +696,34 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
               {isPlannedToday ? '已在今天' : '+ 加入今天'}
             </button>
           ) : null}
-          {todo.messageId ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void openEvidence(todo)}>
-              依据
+          <span className="fmail-row-hover-actions">
+            {todo.messageId ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void openEvidence(todo)}>
+                依据
+              </button>
+            ) : null}
+            {todo.messageId && todo.messageFolderId && onOpenMessage ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                查看原邮件
+              </button>
+            ) : null}
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(todo)}>
+              编辑
             </button>
-          ) : null}
-          {todo.messageId && todo.messageFolderId && onOpenMessage ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-              查看原邮件
+            {todo.status === 'open' ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
+                {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
+              </button>
+            ) : null}
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
+              {todo.status === 'done' ? '恢复' : '完成'}
             </button>
-          ) : null}
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(todo)}>
-            编辑
-          </button>
-          {todo.status === 'open' ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
-              {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
-            </button>
-          ) : null}
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
-            {todo.status === 'done' ? '恢复' : '完成'}
-          </button>
+            {pendingDeleteId !== todo.id ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(todo.id)}>
+                删除
+              </button>
+            ) : null}
+          </span>
           {pendingDeleteId === todo.id ? (
             <>
               <button
@@ -736,11 +743,7 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
                 取消
               </button>
             </>
-          ) : (
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(todo.id)}>
-              删除
-            </button>
-          )}
+          ) : null}
         </div>
         </>
         )}
@@ -935,7 +938,11 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
           </div>
         </header>
 
-        <div className="fmail-todos-layout" data-has-evidence={evidenceState ? 'true' : 'false'}>
+        <div
+          className="fmail-todos-layout"
+          data-has-evidence={evidenceState ? 'true' : 'false'}
+          data-has-items={filteredItems.length > 0 || ((statusFilter === 'open' || statusFilter === 'waiting' || statusFilter === 'all') && filteredCommitments.length > 0) ? 'true' : 'false'}
+        >
           <div className="fmail-todos-main">
             <section className="fmail-wb-card">
               {createOpen ? (
@@ -1244,6 +1251,13 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
               ) : evidenceState.kind === 'commitment' && !evidenceState.commitment.sourceMessageId ? (
                 <p className="fmail-wb-item-meta">该外发派单暂无关联原邮件。</p>
               ) : null}
+            </aside>
+          ) : (filteredItems.length > 0 || ((statusFilter === 'open' || statusFilter === 'waiting' || statusFilter === 'all') && filteredCommitments.length > 0)) ? (
+            <aside className="fmail-evidence-drawer fmail-evidence-placeholder" aria-label="原邮件依据引导">
+              <div className="fmail-wb-card-title">原邮件依据与行动拆解</div>
+              <p className="fmail-wb-item-meta">
+                点击左侧任一待办或外发跟进项，可在此对照原信摘要、拆解下一步子清单，或唤起小原协助推进。
+              </p>
             </aside>
           ) : null}
         </div>

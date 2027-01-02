@@ -361,10 +361,18 @@ test('UI craftsmanship convergence: exhaustive WCAG AA >= 4.5:1 foreground contr
   const darkTokens = tokensCss.slice(darkIdx);
   assert.match(lightTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary-foreground/u, 'Light --fmail-elevated-rim must derive bright highlight from label-primary-foreground');
   assert.match(darkTokens, /--fmail-elevated-rim:[^;]*--dsw-alias-label-primary\b/u, 'Dark --fmail-elevated-rim must derive bright highlight from label-primary');
-  for (const tok of ['--fmail-glass-surface', '--fmail-bevel-btn', '--fmail-bevel-primary', '--fmail-bevel-card', '--fmail-bevel-chip', '--fmail-bevel-kbd', '--fmail-inset-well']) {
+  for (const tok of ['--fmail-glass-surface', '--fmail-brand-cta-bg', '--fmail-brand-cta-hover', '--fmail-bevel-btn', '--fmail-bevel-primary', '--fmail-bevel-card', '--fmail-bevel-chip', '--fmail-bevel-kbd', '--fmail-inset-well']) {
     assert.ok(lightTokens.includes(`${tok}:`), `tokens.css Light base must declare ${tok}`);
     assert.ok(darkTokens.includes(`${tok}:`), `tokens.css Dark override must declare ${tok}`);
   }
+  const lightAliases = parseCssAliases(`${fuiTokensCss}\n${lightTokens}`);
+  const darkAliases = parseCssAliases(`${fuiTokensCss}\n${darkTokens}`);
+  const lBrandBg = resolveColorExpression('var(--fmail-brand-cta-bg)', DSH_LIGHT_PALETTE, lightAliases);
+  const lBrandFg = resolveColorExpression('var(--fmail-accent-text)', DSH_LIGHT_PALETTE, lightAliases);
+  const dBrandBg = resolveColorExpression('var(--fmail-brand-cta-bg)', DSH_DARK_PALETTE, darkAliases);
+  const dBrandFg = resolveColorExpression('var(--fmail-accent-text)', DSH_DARK_PALETTE, lightAliases);
+  assert.ok(contrastRatio(lBrandFg, lBrandBg) >= 4.5, `Light --fmail-brand-cta-bg contrast must be >= 4.5:1 (got ${contrastRatio(lBrandFg, lBrandBg).toFixed(2)})`);
+  assert.ok(contrastRatio(dBrandFg, dBrandBg) >= 4.5, `Dark --fmail-brand-cta-bg contrast must be >= 4.5:1 (got ${contrastRatio(dBrandFg, dBrandBg).toFixed(2)})`);
   const clientJs = readFileSync(join(PKG_ROOT, 'lib/client.js'), 'utf8');
   assert.ok(clientJs.includes('-webkit-backdrop-filter: blur(20px) saturate(145%)'), 'bundled client CSS must pair -webkit-backdrop-filter for leaf frosted-glass surfaces');
   const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');

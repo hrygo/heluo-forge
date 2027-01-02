@@ -1347,6 +1347,7 @@ export function Compose({
         <div className="fmail-compose-head">
           <div className="fmail-compose-title-group">
             <h2 className="fmail-title fmail-title-brand"><IconCompose size={15} /><span>{composeTitle}</span></h2>
+            {fromAddress ? <span className="fmail-compose-from">发件人：{fromAddress}</span> : null}
             {onSwitchDraft ? (
               <button
                 ref={draftSwitchBtnRef}
@@ -1557,36 +1558,33 @@ export function Compose({
 
         {!zenMode ? (
           <div className="fmail-compose-fields">
-            {fromAddress || !showCc || !showBcc ? (
-              <div className="fmail-compose-from-row">
-                <span className="fmail-compose-from">{fromAddress ? `发件人：${fromAddress}` : ''}</span>
-                {!showCc || !showBcc ? (
-                  <span className="fmail-cc-inline-actions">
-                    {!showCc ? (
-                      <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>添加抄送</button>
-                    ) : null}
-                    {!showBcc ? (
-                      <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>添加密送</button>
-                    ) : null}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            <RecipientPicker
-              ref={toPickerRef}
-              label="收件人"
-              inputId="fmail-to"
-              values={to}
-              contextEmails={contextEmails}
-              internalDomains={internalDomains}
-              otherFieldRecipients={[
-                ...cc.map((email) => ({ email, label: '抄送' })),
-                ...bcc.map((email) => ({ email, label: '密送' })),
-              ]}
-              supportsOab={supportsOab}
-              onChange={setTo}
-              store={store}
-            />
+            <div className="fmail-compose-to-row">
+              <RecipientPicker
+                ref={toPickerRef}
+                label="收件人"
+                inputId="fmail-to"
+                values={to}
+                contextEmails={contextEmails}
+                internalDomains={internalDomains}
+                otherFieldRecipients={[
+                  ...cc.map((email) => ({ email, label: '抄送' })),
+                  ...bcc.map((email) => ({ email, label: '密送' })),
+                ]}
+                supportsOab={supportsOab}
+                onChange={setTo}
+                store={store}
+              />
+              {!showCc || !showBcc ? (
+                <span className="fmail-cc-inline-actions">
+                  {!showCc ? (
+                    <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>添加抄送</button>
+                  ) : null}
+                  {!showBcc ? (
+                    <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>添加密送</button>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
             {showCc ? (
               <div className="fmail-field-with-dismiss">
                 <RecipientPicker
@@ -1681,6 +1679,7 @@ export function Compose({
 
         {!zenMode && !isReplyOrForward ? (
           <div className="fmail-compose-tpl-pills" role="group" aria-label="快捷办公模板">
+            <span className="fmail-compose-quick-label">快捷模板：</span>
             {(builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES).slice(0, 4).map((tpl) => (
               <button
                 key={tpl.id}
@@ -1854,7 +1853,7 @@ export function Compose({
             <button
               type="button"
               className="fmail-btn"
-              data-variant="primary"
+              data-variant="brand"
               title={undoSecLabel ? `点击发送后 ${undoSecLabel}内可撤销；命中受保护收件人或安全规则将先确认` : '命中受保护收件人或安全规则将先确认'}
               disabled={saving || submitting || uploadingAttachment || sessionExpired || overCapacity}
               onMouseDown={(event) => event.preventDefault()}

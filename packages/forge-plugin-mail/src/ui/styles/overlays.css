@@ -503,9 +503,20 @@
 
 .fmail-root .fmail-lightbox-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 6px;
   padding-top: 4px;
+  padding-bottom: 2px;
+}
+
+.fmail-root .fmail-lightbox-tabs .fmail-workspace-tab {
+  flex-shrink: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fmail-root .fmail-lightbox-tabs .fmail-workspace-tab[data-blocked="true"],

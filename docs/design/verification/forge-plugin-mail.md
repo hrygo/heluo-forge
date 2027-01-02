@@ -7,7 +7,7 @@
 ## 固定代码基线
 
 - **验证日期**：2027-01-02
-- **分支与基线**：`feat/1311-mail-stitch-100pct-parity`（基线 `origin/alpha 9aa9e83cf` / `v0.4.0-alpha-3`，承接 PR `#1487`、`#1489`、`#1494`、`#1495` 及 `CORP-DSH-PLAN-055` Gate 1/Gate 2 双向对齐整改）
+- **分支与基线**：`fix/1311-mail-stitch-gap-closure`（基线 `origin/alpha 4e68ab3c8` / `v0.4.0-alpha-3`，承接 PR `#1487`、`#1489`、`#1494`、`#1495`、`#1496` 及 `CORP-DSH-PLAN-055` 全量查缺补漏整改）
 - **锁定宿主基线**：`.dsh-version = 0.4.0-rc.2`；Node `v24.22.3`（验证环境含 Node `v26.12.1` 单测兼容）
 - **数据模型与设计令牌**：SQLite `schema_version = 14`（33 张常规 `STRICT` 表 + `mail_message_fts` 及其 5 张影子表 + 26 条索引）；`LIVE_DSW_TOKENS.size = 61`（`@heluo/forge-ui/src/tokens.mjs` 边框极性 `l1..l4` 已对齐实机 `0.4.0-rc.2` `app.asar`）；**2 个合并只读原生工具**（`forge_mail_query`、`forge_mail_read_context`，`paramUniquenessRatio = 1.0`）；默认工作区显示名「小原邮件工作区」（目录 slug 保留 `xiaoyuan-mail-ws`，默认 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`）
 - **启用状态区分**：`alpha` 分支 `deploy/build.json` 中 `forge-plugin-mail` 保持默认启用以支持内部验证；**正式 `vX.Y.Z` 发版仍受下方 Go/No-Go 门禁阻断**
@@ -17,7 +17,7 @@
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 邮件插件生成物与类型检查 | `node --run check:mail` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 邮件插件全量单测/集成/契约测试 | `node --test packages/forge-plugin-mail/test/{unit,integration,contract}/*.test.mjs` | `353/353` 通过（`0` 失败，`0` 跳过） | 含 Wave A/B/D、PR `#1494`/`#1495`、`CORP-DSH-PLAN-055` Gate 2 回归（`MailEmbeddedChatPane` React #310 钩子顺序与 3 列起始卡、`QuickOverlay` 锚定高度 `effectiveTier`、`Compose`/`EmbeddedChat` 双向互斥与 `workbench.css` 窄栏单列折行）、全量 WCAG AA `>= 4.5:1` 字色/整数字号阶梯/`strong,b,th <= 500`/TSX 零硬编码色值守卫，以及双主题毛玻璃折射边、微 2.5D 触感与渐进式分段滑块守卫 |
+| 邮件插件全量单测/集成/契约测试 | `node --test packages/forge-plugin-mail/test/{unit,integration,contract}/*.test.mjs` | `353/353` 通过（`0` 失败，`0` 跳过） | 含 Wave A/B/D、PR `#1494`–`#1496` 及 `CORP-DSH-PLAN-055` 全量回归守卫（`Reader` 正文 `iframe` 防挤压最小高度、顶栏 `1280×800` 完整标签与双主题 WCAG AA 品牌主蓝 CTA、写信抽屉单行芯片与紧凑工具栏、附件灯箱单行文件标签与 `[小原]` 问答入口、`TodosPanel` 双栏空态引导、全量对比度/整数字号/`strong,b,th <= 500`/毛玻璃顶边与微 2.5D 守卫） |
 | 常驻上下文 FinOps 门禁与黄金回归 | `node scripts/check-resident-context.mjs && node --test tests/resident-context-gate.test.mjs tests/resident-context-golden.test.mjs` | `51/51` 通过；`office=6732 dev=6732` | 7 → 2 工具合并净省 **`236` tokens**（`6968 → 6732`；`forge_mail_query: 369` vs 原 6 工具 `605`；`xiaoyuan-mail` frontmatter `79` tokens；`forge-plugin-mail` 零 `paramUniquenessRatio` 警告） |
 | 共享 UI 基座与注册表守卫 | `node scripts/lib/ui-registry.mjs && node --test packages/forge-ui/test/*.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过；`14 packages ok` | 覆盖全部 8 个 `packages/forge-plugin-mail/src/ui/styles/*.css` 天花板审计、`0.4.0-rc.2` 边框极性 `l1..l4` 与 `@heluo/forge-ui` 双主题毛玻璃折射边/微 2.5D 令牌守卫 |
 | 桌面壳 Coremail 契约与探针 | `node --test services/forge-desktop/test/coremail-*.test.mjs` | `38/38` 通过（Wave B 实测） | 覆盖 `HELUO_DOCUMENTS_DIR`、`TOOLBAR_HEIGHT`、登录清分区互斥、`upload.jsp` `25 MiB`、`stream-download` 与高危扩展名守卫 |
