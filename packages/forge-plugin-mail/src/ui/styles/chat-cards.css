@@ -372,7 +372,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.fmail-assistant-actions[data-compact="true"] {
+  gap: 4px;
+}
+
+.fmail-assistant-actions[data-compact="true"] .fmail-assistant-action-btn {
+  height: 22px;
+  padding: 0 6px;
+  gap: 3px;
+}
+
+.fmail-assistant-action-btn > svg {
+  flex-shrink: 0;
 }
 
 .fmail-assistant-action-btn {

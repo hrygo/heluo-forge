@@ -872,3 +872,240 @@ test('MailEmbeddedChatPane narrow drawer (<=920px) with bridge exposes dialog ro
   }
   assert.ok(releasedCount >= 1);
 });
+
+test('Stitch F28/F30 UI alignment regressions: topbar no-drag descendants, ref chip clamping, compact assistant actions, capsule suppression, input-dock starters, and footer shrink guard', async () => {
+  const layoutCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/layout.css'), 'utf8');
+  const capsuleCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/capsule-overlay.css'), 'utf8');
+  const chatCardsCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/chat-cards.css'), 'utf8');
+
+  // 1. Topbar button descendants stay no-drag and button text cannot flicker I-beam.
+  assert.match(layoutCss, /\.fmail-topbar button,\s*\.fmail-topbar button \*,[\s\S]*?-webkit-app-region:\s*no-drag;/u);
+  assert.match(layoutCss, /\.fmail-btn\s*\{[^}]*user-select:\s*none;/su);
+
+  // 2. Reference chip never overflows narrow user bubbles.
+  assert.match(capsuleCss, /\.fmail-user-ref-chip\s*\{[^}]*max-width:\s*min\(280px,\s*100%\);[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/su);
+  assert.match(capsuleCss, /\.fmail-user-ref-chip\s*>\s*svg\s*\{[^}]*flex-shrink:\s*0;/su);
+
+  // 3. Assistant actions stay single-row and support compact embedded mode.
+  assert.match(chatCardsCss, /\.fmail-assistant-actions\s*\{[^}]*flex-wrap:\s*nowrap;/su);
+  assert.match(chatCardsCss, /\.fmail-assistant-actions\[data-compact="true"\]\s*\{[^}]*gap:\s*4px;/su);
+
+  // 4. Embedded chat header/context/starters/foot-hint never shrink-clip, slot-wrap uses flex: 1 1 0%.
+  assert.match(layoutCss, /\.fmail-embedded-chat-header\s*\{[^}]*flex-shrink:\s*0;/su);
+  assert.match(layoutCss, /\.fmail-embedded-chat-context\s*\{[^}]*flex-shrink:\s*0;/su);
+  assert.match(layoutCss, /\.fmail-embedded-chat-foot-hint\s*\{[^}]*flex-shrink:\s*0;/su);
+  assert.match(layoutCss, /\.fmail-embedded-chat-slot-wrap,\s*\.fmail-embedded-conversation-slot\s*\{[^}]*flex:\s*1 1 0%;/su);
+  assert.match(layoutCss, /\.fmail-embedded-chat-header\s+\.fmail-btn-icon\.fmail-btn-toolbar\.fmail-btn-compact\s*\{[^}]*width:\s*28px;/su);
+
+  // 5. Runtime behavior via compiled lib/client.js.
+  const source = readFileSync(CLIENT_FILE, 'utf8');
+  const doc = makeDocument();
+  let captured = null;
+  const sandbox = {
+    window: {
+      innerWidth: 1280,
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: doc.document,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    setTimeout,
+    clearTimeout,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) }),
+    URL,
+    AbortController,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(source, sandbox, { filename: CLIENT_FILE });
+  const exported = captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected module: ${name}`);
+  });
+
+  const treeText = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(treeText).join('');
+    return Array.isArray(node.children) ? node.children.map(treeText).join('') : '';
+  };
+
+  const embeddedPatches = [];
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    inputDockMounted: true,
+    bootstrap: {
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      unreadCount: 3,
+      activeDraftCount: 0,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+    statusMessage: '',
+    statusNonce: 0,
+    toastItem: null,
+    syncInFlight: false,
+    quickOverlayOpen: false,
+    pendingNavigation: null,
+    embeddedChat: {
+      open: true,
+      sessionId: 'sid_emb_1',
+      workspaceId: 'ws_mail',
+      workspaceTitle: '小原邮件工作区',
+      linkedMessageId: 'm_42',
+      linkedFolderId: 'inbox',
+      linkedSubject: '移动APP性能月报',
+      pendingPrompt: null,
+      pendingShortPrompt: null,
+      pendingReference: null,
+      pendingPromptNonce: 0,
+      resumed: false,
+      sessionBlank: false,
+      status: 'ready',
+      error: null,
+    },
+    mailWorkspace: {
+      supported: true,
+      status: 'ready',
+      workspaceId: 'ws_mail',
+      title: '小原邮件工作区',
+      directory: TEST_WS_DIR,
+      displayDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+      defaultDirectory: TEST_WS_DIR,
+      directoryAvailable: true,
+    },
+  };
+  const listeners = new Set();
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
+    announce() {},
+    setInputDockMounted() {},
+    closeEmbeddedChat() {},
+    clearEmbeddedLinkedContext() {},
+    updateEmbeddedLinkedContext() {},
+    setEmbeddedChatState(patch) {
+      embeddedPatches.push(patch);
+      snap = { ...snap, embeddedChat: { ...snap.embeddedChat, ...patch } };
+      for (const cb of listeners) cb();
+    },
+    resolveAssistantTurnText: () => ({ text: '建议回复正文', isMailRelated: true }),
+    apiFetch: async () => ({ ok: true, data: {} }),
+    refreshBootstrap: async () => {},
+  };
+
+  // 5a. ComposerCapsule hidden in active embedded session, visible in main chat.
+  let embCapsuleR;
+  await act(async () => {
+    embCapsuleR = TestRenderer.create(React.createElement(exported.ComposerCapsule, { store, sessionId: 'sid_emb_1' }));
+  });
+  assert.equal(embCapsuleR.toJSON(), null, 'ComposerCapsule must hide inside active embedded mail chat session');
+  await act(async () => { embCapsuleR.unmount(); });
+
+  let mainCapsuleR;
+  await act(async () => {
+    mainCapsuleR = TestRenderer.create(React.createElement(exported.ComposerCapsule, { store, sessionId: 'sid_main_1' }));
+  });
+  assert.ok(mainCapsuleR.root.findByProps({ 'data-testid': 'fmail-composer-capsule' }), 'ComposerCapsule must stay visible in main chat');
+  await act(async () => { mainCapsuleR.unmount(); });
+
+  // 5b. MailAssistantActions compact in embedded chat, full in main chat.
+  let embActR;
+  await act(async () => {
+    embActR = TestRenderer.create(React.createElement(exported.MailAssistantActions, {
+      store,
+      sessionId: 'sid_emb_1',
+      turnText: '建议回复正文',
+      isMailTurn: true,
+    }));
+  });
+  const embActRoot = embActR.root.findByProps({ 'data-testid': 'fmail-assistant-actions' });
+  assert.equal(embActRoot.props['data-compact'], 'true');
+  assert.equal(treeText(embActRoot).includes('写草稿'), true);
+  assert.equal(treeText(embActRoot).includes('存知识'), true);
+  const embBtns = embActRoot.findAllByType('button');
+  assert.equal(embBtns[0].props['aria-label'], '写入回复草稿');
+  assert.equal(embBtns[1].props['aria-label'], '沉淀为知识');
+  await act(async () => { embActR.unmount(); });
+
+  let mainActR;
+  await act(async () => {
+    mainActR = TestRenderer.create(React.createElement(exported.MailAssistantActions, {
+      store,
+      sessionId: 'sid_main_1',
+      turnText: '建议回复正文',
+      isMailTurn: true,
+    }));
+  });
+  const mainActRoot = mainActR.root.findByProps({ 'data-testid': 'fmail-assistant-actions' });
+  assert.equal(mainActRoot.props['data-compact'], undefined);
+  assert.equal(treeText(mainActRoot).includes('写入回复草稿'), true);
+  assert.equal(treeText(mainActRoot).includes('沉淀为知识'), true);
+  await act(async () => { mainActR.unmount(); });
+
+  // 5c. MailInputDock renders quick starter pills above composer in linked non-blank embedded session.
+  let dockR;
+  await act(async () => {
+    dockR = TestRenderer.create(React.createElement(exported.MailInputDock, { store, sessionId: 'sid_emb_1' }));
+  });
+  const startersBar = dockR.root.findByProps({ 'data-testid': 'fmail-input-dock-starters' });
+  const starterText = treeText(startersBar);
+  assert.ok(starterText.includes('总结要点') && starterText.includes('起草回复') && starterText.includes('提取待办'));
+  const draftBtn = startersBar.findAllByType('button').find((b) => treeText(b) === '起草回复');
+  await act(async () => { draftBtn.props.onClick(); });
+  const lastPatch = embeddedPatches.at(-1);
+  assert.ok(lastPatch && lastPatch.pendingPromptNonce > 0);
+  assert.equal(lastPatch.pendingReference?.ref, 'forge-mail:msg:m_42');
+  assert.ok(String(lastPatch.pendingPrompt).includes('@[移动APP性能月报](forge-mail:msg:m_42)'));
+  await act(async () => { dockR.unmount(); });
+
+  // 5d. MailEmbeddedChatPane suppresses duplicate bottom chips when inputDockMounted=true, keeps fallback when false,
+  //     and renders lightweight toolbar header buttons + compact "取消" context action.
+  const bridge = {
+    getWorkspaceMeta: () => ({ id: 'ws_mail', title: '小原邮件工作区' }),
+    listWorkspaceSessions: () => [{ sessionId: 'sid_emb_1', title: '性能月报', blank: false, running: false }],
+    subscribeWorkspaceSessions: () => () => {},
+    retainSession: (sid) => ({ sessionId: sid, binding: {}, release() {} }),
+    releaseActiveSession(ref) { ref.release(); },
+    createSession: async () => 'sid_new',
+    fillSessionDraft: async () => 'draft',
+    openInMain: () => true,
+    connectWorkspace: async () => 'sid_emb_1',
+    editWorkspace: () => true,
+  };
+  const SessionProvider = ({ children }) => React.createElement('div', null, children);
+  const renderSlot = () => React.createElement('div', { 'data-testid': 'mock-embedded-slot' });
+
+  let paneDockedR;
+  await act(async () => {
+    paneDockedR = TestRenderer.create(React.createElement(exported.MailEmbeddedChatPane, {
+      store, bridge, SessionProvider, renderSlot,
+    }));
+  });
+  assert.equal(
+    paneDockedR.root.findAllByProps({ className: 'fmail-embedded-chat-starters fmail-embedded-chat-anchored-chips' }).length,
+    0,
+    'bottom anchored chips must be suppressed when inputDockMounted=true',
+  );
+  const headerCloseBtn = paneDockedR.root.findByProps({ 'data-testid': 'fmail-embedded-close' });
+  assert.ok(headerCloseBtn.props.className.includes('fmail-btn-toolbar'), 'header actions must use lightweight toolbar style');
+  const ctxBar = paneDockedR.root.findByProps({ 'data-testid': 'fmail-embedded-context-bar' });
+  const unlinkBtn = ctxBar.findAllByType('button').find((b) => b.props['aria-label'] === '取消关联当前邮件');
+  assert.equal(treeText(unlinkBtn), '取消');
+  await act(async () => { paneDockedR.unmount(); });
+
+  snap = { ...snap, inputDockMounted: false };
+  let paneFallbackR;
+  await act(async () => {
+    paneFallbackR = TestRenderer.create(React.createElement(exported.MailEmbeddedChatPane, {
+      store, bridge, SessionProvider, renderSlot,
+    }));
+  });
+  assert.equal(
+    paneFallbackR.root.findAllByProps({ className: 'fmail-embedded-chat-starters fmail-embedded-chat-anchored-chips' }).length,
+    1,
+    'bottom anchored chips fallback must remain when inputDockMounted=false',
+  );
+  await act(async () => { paneFallbackR.unmount(); });
+});

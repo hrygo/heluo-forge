@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EMBEDDED_STARTER_PROMPTS, buildEmbeddedStarterDraft } from './embedded-starters.ts';
 import { IconAlertTriangle, IconClock, IconMail, IconSparkles, IconX } from './icons.tsx';
 import {
   resolveMailAccess,
@@ -86,7 +87,29 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
     ? Math.max(0, Math.ceil(undoRemainingMs / 1000))
     : null;
 
-  if (!visible || (!relay && !guidance)) return null;
+  const inEmbeddedMailChat = Boolean(
+    visible
+    && sessionId
+    && snap.embeddedChat?.open
+    && snap.embeddedChat.sessionId === sessionId,
+  );
+  const showEmbeddedStarters = Boolean(
+    inEmbeddedMailChat
+    && snap.embeddedChat?.linkedMessageId
+    && snap.embeddedChat?.sessionBlank === false,
+  );
+
+  if (!visible || (!relay && !guidance && !showEmbeddedStarters)) return null;
+
+  const handleStarterClick = (promptText: string) => {
+    const spec = buildEmbeddedStarterDraft(snap.embeddedChat, promptText);
+    store.setEmbeddedChatState?.({
+      pendingPrompt: spec.prompt,
+      pendingShortPrompt: spec.shortPrompt ?? null,
+      pendingReference: spec.reference ?? null,
+      pendingPromptNonce: Date.now(),
+    });
+  };
 
   const needsVerify = Boolean(
     relay && (
@@ -218,6 +241,24 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
               <IconX size={12} />
             </button>
           </span>
+        </div>
+      ) : null}
+      {showEmbeddedStarters ? (
+        <div
+          className="fmail-input-dock-starters"
+          aria-label="快捷提问"
+          data-testid="fmail-input-dock-starters"
+        >
+          {EMBEDDED_STARTER_PROMPTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="fmail-input-dock-starter-pill"
+              onClick={() => handleStarterClick(item.prompt)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       ) : null}
     </div>

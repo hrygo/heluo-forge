@@ -5,6 +5,7 @@ import type { MailSharedStore } from './types.ts';
 
 export interface ComposerCapsuleProps {
   store: MailSharedStore;
+  sessionId?: string | null;
 }
 
 /**
@@ -12,13 +13,20 @@ export interface ComposerCapsuleProps {
  * Strictly fail-closed: renders `null` until `/bootstrap` resolves and confirms
  * no legacy `dsh-mail` conflict (`CORP-DSH-PLAN-051 §4.3`).
  */
-export function ComposerCapsule({ store }: ComposerCapsuleProps) {
+export function ComposerCapsule({ store, sessionId = null }: ComposerCapsuleProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   if (!snap.initialized || snap.iamDenied || snap.bootstrap === null || snap.bootstrap.legacyConflict?.detected === true) {
     return null;
   }
+
+  const inEmbeddedMailChat = Boolean(
+    sessionId
+    && snap.embeddedChat?.open
+    && snap.embeddedChat.sessionId === sessionId,
+  );
+  if (inEmbeddedMailChat) return null;
 
   const auth = snap.bootstrap.auth;
   const isConnected = auth.state === 'connected';

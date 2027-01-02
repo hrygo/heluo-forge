@@ -774,6 +774,7 @@ export interface MailEmbeddedChatState {
   pendingReference?: MailReferenceInsert | null;
   pendingPromptNonce: number;
   resumed: boolean;
+  sessionBlank?: boolean;
   status: 'idle' | 'loading' | 'ready' | 'recovery' | 'unavailable' | 'error';
   error: string | null;
 }

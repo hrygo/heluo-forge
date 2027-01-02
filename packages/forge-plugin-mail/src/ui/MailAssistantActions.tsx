@@ -154,23 +154,31 @@ export function MailAssistantActions({
   };
 
   return (
-    <span className="fmail-assistant-actions" data-testid="fmail-assistant-actions">
+    <span
+      className="fmail-assistant-actions"
+      data-testid="fmail-assistant-actions"
+      data-compact={inEmbeddedMailChat ? 'true' : undefined}
+    >
       <button
         type="button"
         className="fmail-assistant-action-btn"
+        aria-label="写入回复草稿"
+        title="写入回复草稿"
         onClick={handlePrefillReply}
       >
         <IconReply size={12} />
-        <span>写入回复草稿</span>
+        <span>{inEmbeddedMailChat ? '写草稿' : '写入回复草稿'}</span>
       </button>
       <button
         type="button"
         className="fmail-assistant-action-btn"
+        aria-label="沉淀为知识"
+        title="沉淀为知识"
         disabled={savingKnowledge}
         onClick={() => void handleSaveKnowledgeDraft()}
       >
         <IconBookmark size={12} />
-        <span>{savingKnowledge ? '保存中…' : '沉淀为知识'}</span>
+        <span>{savingKnowledge ? '保存中…' : (inEmbeddedMailChat ? '存知识' : '沉淀为知识')}</span>
       </button>
     </span>
   );
