@@ -20,7 +20,7 @@ import { FolderPicker } from './ui/FolderPicker.tsx';
 import { GlobalSearchModal } from './ui/GlobalSearchModal.tsx';
 import { GlobalToast } from './ui/GlobalToast.tsx';
 import { IconBookRules, IconCheckCircle } from './ui/icons.tsx';
-import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
+import { KnowledgeWorkbench, stripRawMarkdownSyntax } from './ui/KnowledgeWorkbench.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import {
   MAIL_CREATE_TODO_ACTION,
@@ -75,7 +75,11 @@ import {
   MailUserTextReference,
   mailReferenceUserTextRule,
 } from './ui/MailUserTextReference.tsx';
-import { QuickOverlay, resolveQuickOverlayAnchorRect } from './ui/QuickOverlay.tsx';
+import {
+  measureQuickOverlayAnchorElementRect,
+  QuickOverlay,
+  resolveQuickOverlayAnchorRect,
+} from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecallModal } from './ui/RecallModal.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
@@ -175,6 +179,202 @@ export function injectMailStyles(): (() => void) | null {
     STYLE_PLUGIN_CSS,
     [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss, workbenchCss, chatCardsCss].join('\n'),
   );
+}
+
+const NON_VISIBLE_ASSISTANT_PART_KINDS = new Set([
+  'reasoning',
+  'thinking',
+  'thought',
+  'redacted_thinking',
+  'redacted-thinking',
+  'tool_use',
+  'tool-use',
+  'tool_call',
+  'tool-call',
+  'tool_result',
+  'tool-result',
+  'step-start',
+  'step_start',
+]);
+
+/**
+ * Extract only user-visible assistant reply prose from DSH message content
+ * parts or chat node blocks, strictly excluding model reasoning/thinking and
+ * tool-call blocks.
+ */
+export function extractAssistantVisibleTextFromParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (!part || typeof part !== 'object') return '';
+      const rec = part as {
+        type?: unknown;
+        kind?: unknown;
+        text?: unknown;
+        content?: unknown;
+        reasoning?: unknown;
+        thinking?: unknown;
+      };
+      const rawKind = String(rec.kind ?? rec.type ?? '').trim().toLowerCase();
+      if (rawKind && NON_VISIBLE_ASSISTANT_PART_KINDS.has(rawKind)) return '';
+      if (!rawKind && (rec.reasoning === true || typeof rec.thinking === 'string')) return '';
+      if (
+        (rawKind === '' || rawKind === 'text' || rawKind === 'output_text')
+        && typeof rec.text === 'string'
+      ) {
+        return rec.text;
+      }
+      if (Array.isArray(rec.content)) {
+        return extractAssistantVisibleTextFromParts(rec.content);
+      }
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+/**
+ * Normalize DSH ChatSnapshot into an iterable node list.
+ * Supports ChatSnapshot where `snapshot.nodes` is a `Map`, as well
+ * as array/entries/Map test fixtures.
+ */
+function toNodeArray(collection: unknown): unknown[] | null {
+  if (Array.isArray(collection)) return collection;
+  if (collection && typeof collection === 'object' && typeof (collection as { values?: unknown }).values === 'function') {
+    try {
+      return Array.from((collection as { values: () => Iterable<unknown> }).values());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function extractChatSnapshotNodes(snap: unknown): unknown[] {
+  const direct = toNodeArray(snap);
+  if (direct) return direct;
+  if (!snap || typeof snap !== 'object') return [];
+  const rec = snap as { nodes?: unknown; entries?: unknown };
+  return toNodeArray(rec.nodes) ?? toNodeArray(rec.entries) ?? [];
+}
+
+export interface MailSessionTargetDecisionInput {
+  policy: 'auto' | 'new' | 'append_current';
+  inMailPanel: boolean;
+  messageId: string | null;
+  linkedSessionId: string | null;
+  currentEmbeddedSessionId: string | null;
+  activeHostSessionId: string | null;
+  workspaceSessions: MailWorkspaceSessionSummary[];
+  hostSessionsById?: Record<string, { blank?: boolean } | undefined>;
+}
+
+export type MailSessionTargetDecision =
+  | { action: 'reuse'; sessionId: string; resumed: boolean; bindMessageLink: boolean }
+  | { action: 'reuse_active_draft'; sessionId: string; resumed: boolean; bindMessageLink: boolean }
+  | { action: 'create_new'; bindMessageLink: boolean };
+
+/**
+ * Unified 3-tier session selection policy for all "小原" entry points:
+ * 1. Explicit `new` -> always create a fresh session.
+ * 2. Explicit `append_current` -> reuse active session when available.
+ * 3. Default `auto`:
+ *    - Same email with existing unarchived linked session -> resume it.
+ *    - Current/latest blank session (`blank === true`) -> reuse in place (zero orphan blanks).
+ *    - Different email or global prompt while existing sessions are non-blank -> create clean new session.
+ */
+export function resolveMailSessionTargetDecision(
+  input: MailSessionTargetDecisionInput,
+): MailSessionTargetDecision {
+  const {
+    policy,
+    inMailPanel,
+    messageId,
+    linkedSessionId,
+    currentEmbeddedSessionId,
+    activeHostSessionId,
+    workspaceSessions,
+    hostSessionsById,
+  } = input;
+  const hasMessage = Boolean(messageId);
+  const wsById = new Map<string, MailWorkspaceSessionSummary>();
+  for (const s of workspaceSessions) {
+    if (s?.sessionId) wsById.set(s.sessionId, s);
+  }
+  const isBlankSession = (sid: string | null): boolean => {
+    if (!sid) return false;
+    const fromWs = wsById.get(sid);
+    if (fromWs) return Boolean(fromWs.blank);
+    const fromHost = hostSessionsById?.[sid];
+    return Boolean(fromHost?.blank);
+  };
+
+  if (policy === 'new') {
+    return { action: 'create_new', bindMessageLink: hasMessage };
+  }
+
+  if (policy === 'append_current') {
+    if (inMailPanel) {
+      if (currentEmbeddedSessionId && wsById.has(currentEmbeddedSessionId)) {
+        return {
+          action: 'reuse',
+          sessionId: currentEmbeddedSessionId,
+          resumed: !isBlankSession(currentEmbeddedSessionId),
+          bindMessageLink: false,
+        };
+      }
+    } else if (activeHostSessionId) {
+      return {
+        action: 'reuse_active_draft',
+        sessionId: activeHostSessionId,
+        resumed: !isBlankSession(activeHostSessionId),
+        bindMessageLink: false,
+      };
+    }
+  }
+
+  // Tier 1: Same-message continuity across workbench and overlay.
+  if (hasMessage && linkedSessionId && wsById.has(linkedSessionId)) {
+    return {
+      action: 'reuse',
+      sessionId: linkedSessionId,
+      resumed: true,
+      bindMessageLink: false,
+    };
+  }
+
+  // Tier 2: Reuse an already-open or workspace blank session in place.
+  if (inMailPanel) {
+    if (currentEmbeddedSessionId && isBlankSession(currentEmbeddedSessionId)) {
+      return {
+        action: 'reuse',
+        sessionId: currentEmbeddedSessionId,
+        resumed: false,
+        bindMessageLink: hasMessage,
+      };
+    }
+    const existingBlank = workspaceSessions.find((s) => s?.blank === true && Boolean(s.sessionId));
+    if (existingBlank) {
+      return {
+        action: 'reuse',
+        sessionId: existingBlank.sessionId,
+        resumed: false,
+        bindMessageLink: hasMessage,
+      };
+    }
+  } else if (activeHostSessionId && isBlankSession(activeHostSessionId)) {
+    return {
+      action: 'reuse_active_draft',
+      sessionId: activeHostSessionId,
+      resumed: false,
+      bindMessageLink: hasMessage,
+    };
+  }
+
+  // Tier 3: Isolate new email or global prompt in a clean new session.
+  return { action: 'create_new', bindMessageLink: hasMessage };
 }
 
 export function createMailStore(
@@ -2071,8 +2271,7 @@ export function apply(ctx: SlotContext): void {
     },
   };
 
-  // Cross-session handoff: prefer in-page embedded chat inside the mail panel (zero page jump),
-  // resuming the latest linked session for the same message unless `forceNewSession` is set.
+  // Cross-session handoff: unified 3-tier session policy across embedded pane & main chat.
   const handoffToSessionHook = async (
     payload: MailHandoffPayload,
   ): Promise<'embedded' | 'session' | 'draft' | 'clipboard' | 'unavailable'> => {
@@ -2083,6 +2282,13 @@ export function apply(ctx: SlotContext): void {
     const embeddedEnabled = snap.bootstrap?.settings?.embeddedChatEnabled !== false;
     const inMailPanel = currentActivePanelId === MAIN_PANEL_KEY;
     const isCleanMessage = Boolean(clonedPayload.messageId && clonedPayload.spamState !== 'spam');
+    const policy: 'auto' | 'new' | 'append_current' = clonedPayload.sessionPolicy
+      ?? (clonedPayload.forceNewSession === true ? 'new' : 'auto');
+    const hostSessionsById = sessionsRef?.list?.getSnapshot?.()?.byId;
+    const activeHostSid = activeSessionIdFromCapsule
+      ?? (typeof sessionsRef?.getActiveSessionId === 'function' ? sessionsRef.getActiveSessionId() : sessionsRef?.activeSessionId)
+      ?? lastCapsuleSessionId
+      ?? null;
 
     if (inMailPanel && embeddedEnabled && embeddedChatBridge.isAvailable()) {
       const wsStatus = await store.ensureMailWorkspace?.();
@@ -2123,31 +2329,42 @@ export function apply(ctx: SlotContext): void {
           error: null,
         });
 
-        let targetSessionId: string | null = null;
-        let resumed = false;
-        if (isCleanMessage && clonedPayload.messageId && clonedPayload.forceNewSession !== true) {
+        const wsSessions = embeddedChatBridge.listWorkspaceSessions(workspaceId);
+        let linkedSessionId: string | null = null;
+        if (isCleanMessage && clonedPayload.messageId && policy === 'auto') {
           const link = await store.getMessageSessionLink?.(clonedPayload.messageId);
-          if (link?.sessionId) {
-            const wsSessions = embeddedChatBridge.listWorkspaceSessions(workspaceId);
-            if (wsSessions.some((s) => s.sessionId === link.sessionId)) {
-              targetSessionId = link.sessionId;
-              resumed = true;
-            }
-          }
+          if (link?.sessionId) linkedSessionId = link.sessionId;
         }
+        const decision = resolveMailSessionTargetDecision({
+          policy,
+          inMailPanel: true,
+          messageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
+          linkedSessionId,
+          currentEmbeddedSessionId: cur?.sessionId ?? null,
+          activeHostSessionId: activeHostSid,
+          workspaceSessions: wsSessions,
+          hostSessionsById,
+        });
         try {
-          if (!targetSessionId) {
-            targetSessionId = clonedPayload.forceNewSession === true
-              ? await embeddedChatBridge.createSession(workspaceId)
-              : await embeddedChatBridge.connectWorkspace(workspaceId);
-            if (isCleanMessage && clonedPayload.messageId && targetSessionId) {
-              void store.bindMessageSessionLink?.({
-                messageId: clonedPayload.messageId,
-                sessionId: targetSessionId,
-                workspaceId,
-                subjectSnapshot: clonedPayload.subject || '',
-              });
-            }
+          let targetSessionId: string;
+          let resumed = false;
+          if (decision.action === 'reuse') {
+            targetSessionId = decision.sessionId;
+            resumed = decision.resumed;
+          } else {
+            // Never use connectWorkspace when existing sessions are non-blank — create a clean session.
+            targetSessionId = wsSessions.length === 0 && policy !== 'new'
+              ? await embeddedChatBridge.connectWorkspace(workspaceId)
+              : await embeddedChatBridge.createSession(workspaceId);
+            resumed = false;
+          }
+          if (decision.bindMessageLink && isCleanMessage && clonedPayload.messageId && targetSessionId) {
+            void store.bindMessageSessionLink?.({
+              messageId: clonedPayload.messageId,
+              sessionId: targetSessionId,
+              workspaceId,
+              subjectSnapshot: clonedPayload.subject || '',
+            });
           }
           store.setEmbeddedChatState?.({
             open: true,
@@ -2208,6 +2425,98 @@ export function apply(ctx: SlotContext): void {
       }
     }
     if (!workspaceId) workspaceId = resolveActiveWorkspaceId();
+
+    const wsSessions = workspaceId ? embeddedChatBridge.listWorkspaceSessions(workspaceId) : [];
+    let linkedSessionId: string | null = null;
+    if (isCleanMessage && clonedPayload.messageId && policy === 'auto') {
+      const link = await store.getMessageSessionLink?.(clonedPayload.messageId);
+      if (link?.sessionId) linkedSessionId = link.sessionId;
+    }
+    const crossDecision = resolveMailSessionTargetDecision({
+      policy,
+      inMailPanel: false,
+      messageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
+      linkedSessionId,
+      currentEmbeddedSessionId: null,
+      activeHostSessionId: activeHostSid,
+      workspaceSessions: wsSessions,
+      hostSessionsById,
+    });
+
+    // Reuse existing linked session in main chat view.
+    if (crossDecision.action === 'reuse' && typeof uiWorkspaceRef?.openSession === 'function') {
+      try {
+        sessionHandoffStore.register(crossDecision.sessionId, clonedPayload);
+        uiWorkspaceRef.openSession(crossDecision.sessionId);
+        bindSessionState(crossDecision.sessionId);
+        await writeDraftToSessionId(crossDecision.sessionId, {
+          prompt,
+          shortPrompt: clonedPayload.shortPrompt,
+          reference: clonedPayload.reference ?? null,
+        });
+        return 'session';
+      } catch {
+        // Fall through to workspace open/create fallback.
+      }
+    }
+
+    // Reuse currently active blank main-chat session in place (or append_current).
+    if (crossDecision.action === 'reuse_active_draft' && !inMailPanel) {
+      const activeOutcome = await handoffToChatDraft({
+        prompt,
+        shortPrompt: clonedPayload.shortPrompt,
+        reference: clonedPayload.reference ?? null,
+      });
+      if (activeOutcome === 'draft') {
+        bindSessionState(crossDecision.sessionId);
+        if (crossDecision.bindMessageLink && isCleanMessage && clonedPayload.messageId && workspaceId) {
+          void store.bindMessageSessionLink?.({
+            messageId: clonedPayload.messageId,
+            sessionId: crossDecision.sessionId,
+            workspaceId,
+            subjectSnapshot: clonedPayload.subject || '',
+          });
+        }
+        return 'draft';
+      }
+    }
+
+    // When creating a clean new session in a workspace that already has non-blank sessions,
+    // prefer sessions.create + openSession so we never collide with a previous email's session.
+    const shouldForceFreshViaCreate = Boolean(
+      workspaceId
+      && typeof sessionsRef?.create === 'function'
+      && typeof uiWorkspaceRef?.openSession === 'function'
+      && (policy === 'new' || (wsSessions.length > 0 && !wsSessions.some((s) => s.blank))),
+    );
+    if (shouldForceFreshViaCreate && workspaceId && sessionsRef?.create && uiWorkspaceRef?.openSession) {
+      try {
+        const newSid = await sessionsRef.create({ workspaceId });
+        if (typeof newSid === 'string' && newSid.trim()) {
+          const cleanSid = newSid.trim();
+          sessionHandoffStore.register(cleanSid, clonedPayload);
+          uiWorkspaceRef.openSession(cleanSid);
+          bindSessionState(cleanSid);
+          if (isCleanMessage && clonedPayload.messageId) {
+            void store.bindMessageSessionLink?.({
+              messageId: clonedPayload.messageId,
+              sessionId: cleanSid,
+              workspaceId,
+              subjectSnapshot: clonedPayload.subject || '',
+            });
+          }
+          await writeDraftToSessionId(cleanSid, {
+            prompt,
+            shortPrompt: clonedPayload.shortPrompt,
+            reference: clonedPayload.reference ?? null,
+          });
+          return 'session';
+        }
+      } catch {
+        // Fall through to openWorkspace / startSession fallback.
+      }
+    }
+
     if (uiWorkspaceRef && workspaceId && typeof uiWorkspaceRef.openWorkspace === 'function') {
       try {
         let capturedSid: string | null = null;
@@ -2229,6 +2538,14 @@ export function apply(ctx: SlotContext): void {
         }
         if (!effectiveSid) bindSessionState(null);
         if (effectiveSid) {
+          if (isCleanMessage && clonedPayload.messageId) {
+            void store.bindMessageSessionLink?.({
+              messageId: clonedPayload.messageId,
+              sessionId: effectiveSid,
+              workspaceId,
+              subjectSnapshot: clonedPayload.subject || '',
+            });
+          }
           await writeDraftToSessionId(effectiveSid, {
             prompt,
             shortPrompt: clonedPayload.shortPrompt,
@@ -2253,6 +2570,14 @@ export function apply(ctx: SlotContext): void {
         if (startedSid) {
           sessionHandoffStore.register(startedSid, clonedPayload);
           bindSessionState(startedSid);
+          if (isCleanMessage && clonedPayload.messageId && workspaceId) {
+            void store.bindMessageSessionLink?.({
+              messageId: clonedPayload.messageId,
+              sessionId: startedSid,
+              workspaceId,
+              subjectSnapshot: clonedPayload.subject || '',
+            });
+          }
         } else {
           bindSessionState(null);
         }
@@ -2281,28 +2606,8 @@ export function apply(ctx: SlotContext): void {
     const sessionLinked = Boolean(selectLinkedContext(storeSnap, sessionId)?.messageId);
     try {
       const snap = uiConversationRef?.binding?.(sessionId)?.target?.('chat')?.getSnapshot?.();
-      const rawItems = Array.isArray(snap)
-        ? snap
-        : (snap && typeof snap === 'object'
-          ? (Array.isArray((snap as { nodes?: unknown }).nodes)
-            ? (snap as { nodes: unknown[] }).nodes
-            : (Array.isArray((snap as { entries?: unknown }).entries)
-              ? (snap as { entries: unknown[] }).entries
-              : (snap instanceof Map ? Array.from(snap.values()) : [])))
-          : []);
-      const extractBlocksText = (blocks: unknown): string => {
-        if (!Array.isArray(blocks)) return '';
-        return blocks.map((b) => {
-          if (typeof b === 'string') return b;
-          if (!b || typeof b !== 'object') return '';
-          const rec = b as { type?: string; kind?: string; text?: string; content?: unknown };
-          if (typeof rec.text === 'string' && (!rec.kind || rec.kind === 'text') && (!rec.type || rec.type === 'text')) {
-            return rec.text;
-          }
-          if (Array.isArray(rec.content)) return extractBlocksText(rec.content);
-          return '';
-        }).filter(Boolean).join('\n').trim();
-      };
+      const rawItems = extractChatSnapshotNodes(snap);
+      const extractBlocksText = (blocks: unknown): string => extractAssistantVisibleTextFromParts(blocks);
       const hasMailToolInValue = (val: unknown): boolean => {
         if (!val) return false;
         if (typeof val === 'string') return val.includes('forge-mail:');
@@ -3073,14 +3378,7 @@ export function apply(ctx: SlotContext): void {
             } else if (ev.type === 'assistant/message') {
               const msg = (d.message && typeof d.message === 'object') ? d.message as { id?: unknown; content?: unknown } : null;
               const msgId = typeof msg?.id === 'string' ? msg.id : '';
-              const content = Array.isArray(msg?.content) ? msg.content : [];
-              const text = content
-                .map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
-                  ? (part as { text: string }).text
-                  : ''))
-                .filter(Boolean)
-                .join('\n')
-                .trim();
+              const text = extractAssistantVisibleTextFromParts(msg?.content);
               if (msgId && text) {
                 recordTurnMeta(msgId, text, isMailRelated || text.includes('forge-mail:'));
               }
@@ -4019,7 +4317,9 @@ export {
   createMailResourceProvider,
   parseMailResourceUri,
   QuickOverlay,
+  measureQuickOverlayAnchorElementRect,
   resolveQuickOverlayAnchorRect,
+  stripRawMarkdownSyntax,
   Reader,
   RecallModal,
   RecipientPicker,

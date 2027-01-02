@@ -433,7 +433,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     setHandoffFeedback({ outcome: 'unavailable', text, notice: '当前无法访问剪贴板，请选中下方文本手动复制。' });
   };
 
-  const handleSendToChatDraft = async () => {
+  const handleSendToChatDraft = async (forceNewSession = false) => {
     if (!data) return;
     const summaryLines = [
       '请结合以下小原邮件晨报摘要帮我梳理今日优先行动：',
@@ -491,6 +491,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
           spamState: 'clean',
           guidanceText: '已附带邮件引用并填入晨报摘要草稿 · 请确认后发送',
           mode: 'read',
+          ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
         });
       } else {
         outcome = await store.handoffToSession({
@@ -498,6 +499,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
           shortPrompt: '请结合上述晨报摘要帮我梳理今日优先行动。',
           guidanceText: '已填入晨报摘要草稿 · 请确认后发送',
           mode: 'read',
+          ...(forceNewSession ? { forceNewSession: true, sessionPolicy: 'new' as const } : {}),
         });
       }
     } else {
@@ -647,7 +649,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   aria-label="问小原 · 解读晨报"
                   title="问小原 · 解读晨报"
                   disabled={!data || (data.emptyWindow && commitments.length === 0)}
-                  onClick={() => void handleSendToChatDraft()}
+                  onClick={(event) => void handleSendToChatDraft(Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                 >
                   <IconSparkles size={13} />
                   <span>小原</span>

@@ -48,7 +48,7 @@ export interface TodosPanelProps {
   syncVersion?: number;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onPlanChanged?: () => void;
-  onHandoffToChat?: (message: MailDetail) => void;
+  onHandoffToChat?: (message: MailDetail, forceNewSession?: boolean) => void;
   onComposeFollowUp?: (message: MailDetail) => void;
 }
 
@@ -1227,7 +1227,7 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
                           data-variant="accent"
                           aria-label="问小原 · 协助推进"
                           title="问小原 · 协助推进"
-                          onClick={() => onHandoffToChat(msg)}
+                          onClick={(event) => onHandoffToChat(msg, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                         >
                           <IconSparkles size={12} />
                           <span>小原</span>

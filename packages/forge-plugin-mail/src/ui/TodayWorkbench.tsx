@@ -116,7 +116,7 @@ export interface TodayWorkbenchProps {
   onOpenTodos: () => void;
   onGoMail?: () => void;
   onGoDrafts?: () => void;
-  onHandoffToChat?: (message: MailDetail) => void;
+  onHandoffToChat?: (message: MailDetail, forceNewSession?: boolean) => void;
 }
 
 const TIER_LABEL: Record<MailCommitmentItem['reminderTier'], string> = {
@@ -391,7 +391,7 @@ export function TodayWorkbench({
     };
   }, [cockpitTodoMessageId, store]);
 
-  const handleHandoffFocusMessage = async (messageId: string) => {
+  const handleHandoffFocusMessage = async (messageId: string, forceNewSession = false) => {
     if (!onHandoffToChat || handoffBusyId === messageId) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusyId(messageId);
@@ -403,7 +403,7 @@ export function TodayWorkbench({
           store.announce('垃圾或未完成安全检查的邮件不可发送给小原');
           return;
         }
-        onHandoffToChat(res.data);
+        onHandoffToChat(res.data, forceNewSession);
       } else {
         store.announce('加载原邮件失败，请稍后重试');
       }
@@ -1489,7 +1489,7 @@ export function TodayWorkbench({
                               aria-label="问小原 · 总结或拟稿"
                               title="问小原 · 总结或拟稿"
                               disabled={handoffBusyId === msg.id}
-                              onClick={() => void handleHandoffFocusMessage(msg.id)}
+                              onClick={(event) => void handleHandoffFocusMessage(msg.id, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                             >
                               <IconSparkles size={12} />
                               <span>{handoffBusyId === msg.id ? '检查中…' : '小原'}</span>
@@ -1622,7 +1622,7 @@ export function TodayWorkbench({
                                 aria-label="问小原 · 总结或拟稿"
                                 title="问小原 · 总结或拟稿"
                                 disabled={handoffBusyId === msg.id}
-                                onClick={() => void handleHandoffFocusMessage(msg.id)}
+                                onClick={(event) => void handleHandoffFocusMessage(msg.id, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                               >
                                 <IconSparkles size={12} />
                                 <span>{handoffBusyId === msg.id ? '检查中…' : '小原'}</span>
@@ -1766,7 +1766,7 @@ export function TodayWorkbench({
                         aria-label="问小原 · 总结或拟稿"
                         title="问小原 · 总结或拟稿"
                         disabled={handoffBusyId === selectedMail.id}
-                        onClick={() => void handleHandoffFocusMessage(selectedMail.id)}
+                        onClick={(event) => void handleHandoffFocusMessage(selectedMail.id, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                       >
                         <IconSparkles size={12} />
                         <span>{handoffBusyId === selectedMail.id ? '检查中…' : '小原'}</span>
@@ -1944,7 +1944,7 @@ export function TodayWorkbench({
                             aria-label="问小原 · 协助推进"
                             title="问小原 · 协助推进"
                             disabled={handoffBusyId === selectedTodo.messageId}
-                            onClick={() => void handleHandoffFocusMessage(selectedTodo.messageId!)}
+                            onClick={(event) => void handleHandoffFocusMessage(selectedTodo.messageId!, Boolean(event?.metaKey || event?.ctrlKey || event?.shiftKey))}
                           >
                             <IconSparkles size={12} />
                             <span>小原</span>

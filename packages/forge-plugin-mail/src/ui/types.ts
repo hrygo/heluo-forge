@@ -719,6 +719,7 @@ export interface MailHandoffPayload {
   guidanceText?: string;
   mode?: 'read' | 'reply';
   forceNewSession?: boolean;
+  sessionPolicy?: 'auto' | 'new' | 'append_current';
   source?: string;
 }
 

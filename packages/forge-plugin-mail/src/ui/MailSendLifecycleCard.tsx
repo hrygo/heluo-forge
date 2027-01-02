@@ -10,7 +10,9 @@ import {
   IconSend,
   IconShieldCheck,
   IconUndoRecall,
+  IconX,
 } from './icons.tsx';
+import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import {
   resolveMailAccess,
   selectChatSendCard,
@@ -32,13 +34,6 @@ export interface MailSendLifecycleCardProps {
 
 function makeIdempotencyKey(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function parseRecipientField(raw: string): string[] {
-  return raw
-    .split(/[;,；，\n]+/u)
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 function formatChallengeReason(ch: SendChallenge): string {
@@ -82,7 +77,7 @@ export function MailSendLifecycleCard({
 }: MailSendLifecycleCardProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [editing, setEditing] = React.useState(false);
-  const [editTo, setEditTo] = React.useState('');
+  const [editToList, setEditToList] = React.useState<string[]>([]);
   const [editSubject, setEditSubject] = React.useState('');
   const [editText, setEditText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -93,8 +88,10 @@ export function MailSendLifecycleCard({
 
   const mountedRef = React.useRef(true);
   const settledJobIdRef = React.useRef<string | null>(null);
+  const recipientPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const cancelConfirmBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const cancelRecallBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const recipientInputId = React.useId();
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -120,11 +117,15 @@ export function MailSendLifecycleCard({
       setRecallConfirmOpen(false);
       return;
     }
-    setEditTo((card.to ?? []).join('、'));
+    const nextTo = Array.isArray(card.to) ? card.to.filter(Boolean) : [];
+    setEditToList(nextTo);
     setEditSubject(card.subject ?? '');
     setEditText(card.text ?? '');
+    if (!isReadOnlyOverride && card.phase === 'draft' && nextTo.length === 0) {
+      setEditing(true);
+    }
     if (card.phase !== 'sent') setRecallConfirmOpen(false);
-  }, [card?.draftId, card?.phase, card?.updatedAt]);
+  }, [card?.draftId, card?.phase, card?.updatedAt, isReadOnlyOverride]);
 
   // C3 safe default focus: Cancel on blocked confirmable challenges and 2-step recall.
   React.useEffect(() => {
@@ -255,12 +256,71 @@ export function MailSendLifecycleCard({
     return patched.ok ? patched.data : null;
   };
 
-  const handleSaveInlineEdit = async () => {
-    if (busy || !access.isConnected) return;
+  const handleDismissCard = () => {
+    if (busy || isReadOnlyOverride) return;
+    if (card.phase === 'blocked' && card.confirmationId) {
+      void store.apiFetch(`/confirmations/${encodeURIComponent(card.confirmationId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    }
+    if (card.phase === 'draft' && card.draftId) {
+      store.announce('已收起待发送卡片，草稿仍保存在草稿箱');
+    }
+    setEditing(false);
+    setNote('');
+    updateCard(null);
+  };
+
+  const handleDiscardDraft = async () => {
+    if (busy || isReadOnlyOverride) return;
     setBusy(true);
     setNote('');
     try {
-      const toList = parseRecipientField(editTo);
+      if (card.draftId) {
+        const res = await store.apiFetch(`/drafts/${encodeURIComponent(card.draftId)}`, {
+          method: 'DELETE',
+        });
+        if (!mountedRef.current) return;
+        if (!res.ok) {
+          setNote('舍弃草稿失败，请稍后重试。');
+          setNoteTone('error');
+          return;
+        }
+        void store.refreshBootstrap();
+      }
+      if (!mountedRef.current) return;
+      setEditing(false);
+      updateCard(null);
+      store.announce('已舍弃草稿');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const resolveRecipientsForAction = (): { ok: true; values: string[] } | { ok: false } => {
+    if (!editing) {
+      const existing = Array.isArray(card.to) ? card.to.filter(Boolean) : [];
+      return { ok: true, values: existing };
+    }
+    const committed = recipientPickerRef.current?.commitPending() ?? { values: editToList, invalid: [] };
+    if (committed.invalid.length > 0) {
+      setNote(`「${committed.invalid.join('、')}」尚未匹配到有效邮箱地址，请从通讯簿候选中选择或输入完整邮箱。`);
+      setNoteTone('warn');
+      recipientPickerRef.current?.focus();
+      return { ok: false };
+    }
+    return { ok: true, values: committed.values };
+  };
+
+  const handleSaveInlineEdit = async () => {
+    if (busy || !access.isConnected) return;
+    const resolved = resolveRecipientsForAction();
+    if (!resolved.ok) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const toList = resolved.values;
       const saved = await ensurePersistedAndPatch(toList, editSubject.trim(), editText);
       if (!mountedRef.current) return;
       if (!saved) {
@@ -295,13 +355,16 @@ export function MailSendLifecycleCard({
 
   const handleInitiateSend = async () => {
     if (busy || !access.isConnected) return;
-    const toList = editing ? parseRecipientField(editTo) : card.to;
+    const resolved = resolveRecipientsForAction();
+    if (!resolved.ok) return;
+    const toList = resolved.values;
     const subjectVal = editing ? editSubject.trim() : card.subject;
     const textVal = editing ? editText : card.text;
     if (toList.length === 0) {
-      setNote('请先补充至少一位收件人。');
+      setNote('请先添加至少一位收件人（输入姓名可自动联想通讯簿）。');
       setNoteTone('warn');
       setEditing(true);
+      recipientPickerRef.current?.focus();
       return;
     }
     if (!textVal.trim()) {
@@ -671,17 +734,32 @@ export function MailSendLifecycleCard({
             {card.phase === 'blocked' ? '发送需人工确认或已阻断' : null}
           </span>
         </h4>
-        <span
-          className="fmail-auth-pill"
-          data-tone={card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' || card.phase === 'sending' ? 'warn' : undefined}
-        >
-          {card.phase === 'draft' ? '人工确认后发信' : null}
-          {card.phase === 'undo_countdown' ? `剩余 ${(remainingMs / 1000).toFixed(1)} 秒` : null}
-          {card.phase === 'sending' ? '等待服务器回执' : null}
-          {card.phase === 'sent' ? (recallState === 'recalled' ? '已撤回' : (recallState ? '撤回未确认' : '已发送回执')) : null}
-          {card.phase === 'sent_unknown' ? '待对账' : null}
-          {card.phase === 'blocked' ? (card.confirmationId ? '需二次确认' : '已阻断') : null}
-        </span>
+        <div className="fmail-chat-card-head-right">
+          <span
+            className="fmail-auth-pill"
+            data-tone={card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' || card.phase === 'sending' ? 'warn' : undefined}
+          >
+            {card.phase === 'draft' ? '人工确认后发信' : null}
+            {card.phase === 'undo_countdown' ? `剩余 ${(remainingMs / 1000).toFixed(1)} 秒` : null}
+            {card.phase === 'sending' ? '等待服务器回执' : null}
+            {card.phase === 'sent' ? (recallState === 'recalled' ? '已撤回' : (recallState ? '撤回未确认' : '已发送回执')) : null}
+            {card.phase === 'sent_unknown' ? '待对账' : null}
+            {card.phase === 'blocked' ? (card.confirmationId ? '需二次确认' : '已阻断') : null}
+          </span>
+          {!isReadOnlyOverride && card.phase !== 'undo_countdown' && card.phase !== 'sending' ? (
+            <button
+              type="button"
+              className="fmail-send-card-close"
+              aria-label="关闭草稿卡片"
+              title="关闭卡片"
+              disabled={busy}
+              data-testid="fmail-send-card-close"
+              onClick={handleDismissCard}
+            >
+              <IconX size={13} />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* State 1: Draft */}
@@ -689,19 +767,22 @@ export function MailSendLifecycleCard({
         <>
           {editing ? (
             <div className="fmail-send-card-edit">
-              <input
-                type="text"
-                className="fmail-send-card-input"
-                aria-label="草稿收件人"
-                placeholder="收件人（多个用逗号或分号分隔）"
-                value={editTo}
-                onChange={(e) => setEditTo(e.target.value)}
+              <RecipientPicker
+                ref={recipientPickerRef}
+                label="收件人"
+                values={editToList}
+                contextEmails={card.cc ?? []}
+                internalDomains={snap.bootstrap?.settings?.internalDomains ?? []}
+                supportsOab={Boolean(snap.bootstrap?.capabilities?.supportsOab)}
+                onChange={setEditToList}
+                store={store}
+                inputId={recipientInputId}
               />
               <input
                 type="text"
                 className="fmail-send-card-input"
                 aria-label="草稿主题"
-                placeholder="主题"
+                placeholder="输入邮件主题…"
                 value={editSubject}
                 onChange={(e) => setEditSubject(e.target.value)}
               />
@@ -712,18 +793,16 @@ export function MailSendLifecycleCard({
                 value={editText}
                 onChange={(e) => setEditText(e.target.value)}
               />
-              <div className="fmail-chat-card-actions">
-                <button type="button" className="fmail-chat-btn" disabled={busy} onClick={() => setEditing(false)}>取消编辑</button>
-                <button type="button" className="fmail-chat-btn" data-variant="primary" disabled={busy} onClick={() => void handleSaveInlineEdit()}>
-                  {busy ? '保存中…' : '保存修改'}
-                </button>
-              </div>
             </div>
           ) : (
             <div className="fmail-send-card-meta-box">
-              <div className="fmail-send-card-line">
+              <div
+                className="fmail-send-card-line"
+                data-editable={access.isConnected ? 'true' : undefined}
+                onClick={() => { if (access.isConnected && !busy) setEditing(true); }}
+              >
                 <span className="fmail-send-card-label">收件人</span>
-                <span>{card.to.length > 0 ? card.to.join('、') : '待填写'}</span>
+                <span>{card.to.length > 0 ? card.to.join('、') : '点击填写收件人'}</span>
               </div>
               {card.cc && card.cc.length > 0 ? (
                 <div className="fmail-send-card-line">
@@ -731,9 +810,13 @@ export function MailSendLifecycleCard({
                   <span>{card.cc.join('、')}</span>
                 </div>
               ) : null}
-              <div className="fmail-send-card-line">
+              <div
+                className="fmail-send-card-line"
+                data-editable={access.isConnected ? 'true' : undefined}
+                onClick={() => { if (access.isConnected && !busy) setEditing(true); }}
+              >
                 <span className="fmail-send-card-label">主题</span>
-                <span>{card.subject || '（无主题）'}</span>
+                <span>{card.subject || '点击填写主题'}</span>
               </div>
               <p className="fmail-send-card-excerpt">{card.text || '（暂无正文摘要）'}</p>
               {card.attachments && card.attachments.length > 0 ? (
@@ -749,20 +832,51 @@ export function MailSendLifecycleCard({
               ) : null}
             </div>
           )}
-          <div className="fmail-chat-card-actions">
-            {!editing ? (
-              <button type="button" className="fmail-chat-btn" disabled={!access.isConnected || busy} onClick={() => setEditing(true)}>
-                <IconEdit size={12} />
-                <span>原地微调</span>
+          <div className="fmail-chat-card-actions fmail-send-card-actions-bar">
+            <div className="fmail-send-card-actions-group">
+              {editing ? (
+                card.to.length > 0 ? (
+                  <button type="button" className="fmail-chat-btn" disabled={busy} onClick={() => setEditing(false)}>
+                    取消编辑
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="fmail-chat-btn"
+                    disabled={busy}
+                    data-testid="fmail-send-card-discard"
+                    onClick={() => void handleDiscardDraft()}
+                  >
+                    舍弃草稿
+                  </button>
+                )
+              ) : (
+                <button type="button" className="fmail-chat-btn" disabled={!access.isConnected || busy} onClick={() => setEditing(true)}>
+                  <IconEdit size={12} />
+                  <span>原地微调</span>
+                </button>
+              )}
+              <button type="button" className="fmail-chat-btn" disabled={busy} onClick={openInRightPane}>
+                右侧伴写
               </button>
-            ) : null}
-            <button type="button" className="fmail-chat-btn" disabled={busy} onClick={openInRightPane}>
-              右侧伴写
-            </button>
-            <button type="button" className="fmail-chat-btn" data-variant="primary" disabled={!access.isConnected || busy} onClick={() => void handleInitiateSend()}>
-              <IconSend size={12} />
-              <span>{busy ? '提交中…' : '确认发送'}</span>
-            </button>
+            </div>
+            <div className="fmail-send-card-actions-group">
+              {editing ? (
+                <button type="button" className="fmail-chat-btn" disabled={!access.isConnected || busy} onClick={() => void handleSaveInlineEdit()}>
+                  {busy ? '保存中…' : '保存修改'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                data-variant="primary"
+                disabled={!access.isConnected || busy || (!editing && (card.to.length === 0 || !card.text.trim()))}
+                onClick={() => void handleInitiateSend()}
+              >
+                <IconSend size={12} />
+                <span>{busy ? '提交中…' : '确认发送'}</span>
+              </button>
+            </div>
           </div>
         </>
       ) : null}
