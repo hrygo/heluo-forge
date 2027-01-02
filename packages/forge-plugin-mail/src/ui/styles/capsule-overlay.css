@@ -88,7 +88,7 @@
 }
 
 .fmail-capsule[data-state="offline"] {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
 }
 
 .fmail-capsule-dot[data-tone="ok"] {
@@ -321,7 +321,7 @@
 
 .fmail-quick-esc-hint {
   font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -395,7 +395,7 @@
 
 .fmail-quick-sync-note {
   font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   white-space: nowrap;
 }
 
@@ -519,7 +519,7 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-sm);
@@ -589,7 +589,7 @@
 .fmail-quick-search-icon {
   position: absolute;
   left: 20px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   pointer-events: none;
   display: inline-flex;
   align-items: center;
@@ -945,7 +945,7 @@
   width: 40px;
   text-align: right;
   font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -960,7 +960,7 @@
 }
 
 .fmail-quick-meta-text {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   white-space: nowrap;
 }
 
@@ -985,7 +985,7 @@
 .fmail-quick-attach-icon {
   display: inline-flex;
   align-items: center;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   flex-shrink: 0;
 }
 

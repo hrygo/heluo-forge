@@ -114,9 +114,13 @@
 .fmail-user-ref-chip,
 .fmail-header-utility,
 .fmail-assistant-actions,
-.fmail-context-menu {
+.fmail-context-menu,
+.fmail-ws-mark {
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
   --fmail-hairline: 0.5px;
+  --fmail-text-tertiary: color-mix(in srgb, var(--dsw-alias-label-secondary) 72%, var(--dsw-alias-label-tertiary));
+  --fmail-accent-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-compose-width: clamp(420px, 46cqi, 600px);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-shadow-sm: 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 28%, transparent);
@@ -323,14 +327,46 @@
 
 .fmail-root strong,
 .fmail-root b,
+.fmail-root th,
 .fmail-settings strong,
 .fmail-settings b,
+.fmail-settings th,
+.fmail-capsule strong,
+.fmail-capsule b,
+.fmail-capsule th,
+.fmail-quick-overlay-layer strong,
+.fmail-quick-overlay-layer b,
+.fmail-quick-overlay-layer th,
+.fmail-global-toast strong,
+.fmail-global-toast b,
+.fmail-global-toast th,
 .fmail-right-pane strong,
 .fmail-right-pane b,
+.fmail-right-pane th,
 .fmail-chat-card strong,
 .fmail-chat-card b,
-.fmail-quick-overlay-layer strong,
-.fmail-quick-overlay-layer b {
+.fmail-chat-card th,
+.fmail-auth-card strong,
+.fmail-auth-card b,
+.fmail-auth-card th,
+.fmail-input-dock strong,
+.fmail-input-dock b,
+.fmail-input-dock th,
+.fmail-composer-dock strong,
+.fmail-composer-dock b,
+.fmail-composer-dock th,
+.fmail-user-ref-chip strong,
+.fmail-user-ref-chip b,
+.fmail-user-ref-chip th,
+.fmail-header-utility strong,
+.fmail-header-utility b,
+.fmail-header-utility th,
+.fmail-assistant-actions strong,
+.fmail-assistant-actions b,
+.fmail-assistant-actions th,
+.fmail-context-menu strong,
+.fmail-context-menu b,
+.fmail-context-menu th {
   font-weight: 500;
 }
 

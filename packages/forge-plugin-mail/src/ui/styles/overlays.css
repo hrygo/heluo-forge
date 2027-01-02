@@ -457,7 +457,7 @@
 }
 
 .fmail-context-menu-hint {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   font-family: var(--ds-font-family-code);
   font-size: 11px;
   white-space: nowrap;

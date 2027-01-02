@@ -75,7 +75,7 @@ test('EGM-B10: forge-ui border polarity matches DSH 0.4.0-rc.2 (l1 < l2 < l3 < l
   const layoutCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/layout.css'), 'utf8');
   assert.ok(layoutCss.includes('width: clamp(276px, 26cqi, 328px);'));
   assert.equal(/@container fmail-root \(max-width: 720px\)\s*\{\s*\.fmail-root\s*\{/u.test(layoutCss), false);
-  assert.ok(layoutCss.includes('.fmail-ws-mark {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--dsw-alias-state-business-primary);'));
+  assert.ok(layoutCss.includes('.fmail-ws-mark {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--fmail-accent-fg);'));
 
   const tokensCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/tokens.css'), 'utf8');
   assert.ok(tokensCss.includes('--fmail-dur-instant: 0.01ms;'));

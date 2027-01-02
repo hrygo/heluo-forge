@@ -1439,7 +1439,7 @@
 
 .fmail-right-pane-isolation {
   font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   white-space: nowrap;
 }
 
@@ -2892,7 +2892,7 @@
 .fmail-root .fmail-kb-md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font: var(--fmail-font-meta);
 }
 
 .fmail-root .fmail-kb-md-table th,
@@ -2900,6 +2900,10 @@
   padding: 4px 8px;
   border: var(--fmail-hairline) solid var(--fmail-border);
   text-align: left;
+}
+
+.fmail-root .fmail-kb-md-table th {
+  font-weight: 500;
 }
 
 .fmail-root .fmail-safe-list-chip {

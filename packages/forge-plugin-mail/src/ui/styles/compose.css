@@ -482,7 +482,7 @@
   border-radius: var(--dsw-radius-xs);
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--fmail-text-tertiary);
   font-family: var(--ds-font-family-code);
   font-size: 11px;
   line-height: 1;

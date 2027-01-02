@@ -769,9 +769,10 @@ test('Commit C regression: AttachmentLightbox blocks SVG/HTML/unsupported tabs, 
   const { readFileSync } = await import('node:fs');
   const lbSrc = readFileSync(new URL('../../src/ui/AttachmentLightbox.tsx', import.meta.url), 'utf8');
   assert.match(lbSrc, /!previewInfo\.previewable \|\| previewInfo\.reason === 'unsupported_type'/);
-  assert.match(lbSrc, /const bg = isDark \? '#232324' : '#ffffff'/);
-  assert.match(lbSrc, /const fg = isDark \? '#f9fafb' : '#0f1115'/);
-  assert.match(lbSrc, /const link = isDark \? '#679efe' : '#4176e6'/);
+  assert.match(lbSrc, /from '@heluo\/forge-ui\/tokens'/);
+  assert.match(lbSrc, /const bg = palette\['--dsw-alias-bg-layer-1'\]/);
+  assert.match(lbSrc, /const fg = palette\['--dsw-alias-label-primary'\]/);
+  assert.match(lbSrc, /const link = palette\['--dsw-alias-state-business-primary'\]/);
   assert.match(lbSrc, /att\.kind !== 'inline'/);
   assert.match(lbSrc, /archiveEligible\.length > 50 \|\| archiveTotalBytes > 100 \* 1024 \* 1024/);
   assert.doesNotMatch(lbSrc, /图片\/PDF\/音视频/);

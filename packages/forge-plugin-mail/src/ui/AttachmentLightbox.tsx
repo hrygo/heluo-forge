@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { DSH_DARK_PALETTE, DSH_LIGHT_PALETTE } from '@heluo/forge-ui/tokens';
 import {
   classifyAttachmentPreview,
   inferAttachmentMime,
@@ -111,31 +112,32 @@ function formatDocumentPreviewError(status: number, code?: string, reason?: stri
 }
 
 export function buildMarkdownPreviewSrcDoc(sanitizedHtml: string, theme: 'light' | 'dark'): string {
-  const isDark = theme === 'dark';
-  const bg = isDark ? '#232324' : '#ffffff';
-  const fg = isDark ? '#f9fafb' : '#0f1115';
-  const muted = isDark ? '#adb2b8' : '#61666b';
-  const border = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,17,21,0.12)';
-  const subtle = isDark ? '#1b1b1c' : '#f5f6f8';
-  const link = isDark ? '#679efe' : '#4176e6';
+  const palette = theme === 'dark' ? DSH_DARK_PALETTE : DSH_LIGHT_PALETTE;
+  const bg = palette['--dsw-alias-bg-layer-1'];
+  const fg = palette['--dsw-alias-label-primary'];
+  const muted = palette['--dsw-alias-label-secondary'];
+  const border = palette['--dsw-alias-border-l3'];
+  const subtle = palette['--dsw-alias-bg-module-platform'];
+  const link = palette['--dsw-alias-state-business-primary'];
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MARKDOWN_IFRAME_CSP}"><style>
 body{margin:0;padding:20px 26px;background:${bg};color:${fg};font:14px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;word-break:break-word;}
 h1,h2,h3,h4,h5,h6{margin:16px 0 8px;line-height:1.35;font-weight:500;}
+strong,b{font-weight:500;}
 h1{font-size:20px;border-bottom:1px solid ${border};padding-bottom:6px;}
-h2{font-size:17px;}
-h3{font-size:15px;}
+h2{font-size:16px;}
+h3{font-size:14px;}
 p,ul,ol,blockquote,pre,table{margin:0 0 12px;}
 ul,ol{padding-left:22px;}
 blockquote{padding:6px 14px;border-left:3px solid ${border};background:${subtle};color:${muted};border-radius:4px;}
 pre{padding:12px 14px;border-radius:6px;background:${subtle};border:1px solid ${border};overflow:auto;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
-code{padding:1px 4px;border-radius:3px;background:${subtle};font:0.92em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+code{padding:1px 4px;border-radius:3px;background:${subtle};font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
 pre code{padding:0;background:transparent;}
 table{width:100%;border-collapse:collapse;font-size:13px;}
 th,td{padding:6px 10px;border:1px solid ${border};text-align:left;}
 th{background:${subtle};font-weight:500;}
 hr{border:0;border-top:1px solid ${border};margin:16px 0;}
-a{color:${link};text-decoration:none;}
-a:hover{text-decoration:underline;}
+a{color:${link};text-decoration:underline;text-underline-offset:2px;}
+a:hover{opacity:0.85;}
 .fmail-md-img-placeholder{display:inline-block;padding:2px 8px;border:1px dashed ${border};border-radius:4px;color:${muted};font-size:12px;}
 .fmail-md-task{display:inline-block;min-width:14px;color:${muted};}
 </style></head><body>${sanitizedHtml}</body></html>`;
