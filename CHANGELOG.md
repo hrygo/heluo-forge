@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.4.0-alpha-3] - 2027-01-02
+
+本版本修复小原邮件页内嵌入式伴读对话栏在未点击全屏打开前消息流空白的问题，使员工可在邮件原页面直接查看实时对话与自定义工具卡片；同时补齐今日聚焦、晨报与知识库只读查询的全字段内容安全过滤并修正研判计数口径，进一步收紧跨模型数据防泄漏边界。
+
+### Fixed
+
+- 修复小原邮件页内伴读对话栏未订阅会话事件流导致回复空白的问题，并补齐 forge_mail_query 今日与晨报/知识视图的全字段内容安全过滤（#1311）。
+
 ## [0.4.0-alpha-2] - 2027-01-01
 
 本版本在 alpha（DSH 0.4.0-rc.2）分支默认启用小原邮件插件，新增「小原邮件WS」默认工作区与页内原生嵌入式小原伴读对话栏、dsh-resource://mail/* 跨插件只读资源协议、对话待办行动卡以及基于宿主 officeKit 的高保真与旧版 Office 附件预览，同时将本机附件总缓存默认调整为不限配额（保留单文件 2 GB 保护上限）并将邮件只读工具收敛为 2 个释放常驻上下文。同步完成全部 30 屏交互视觉对齐与 EGM 双向审查整改，修复只读态轮询闪烁、回复主题前缀叠加、速览浮层排版、DLP 门禁、冷启动水合与 SSE 重连、25 MiB 普通草稿附件上限、磁盘低空间保护及高保真预览取消与错误码映射等稳定性问题。
@@ -685,7 +693,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.4.0-alpha-2...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.4.0-alpha-3...HEAD
+[0.4.0-alpha-3]: https://github.com/hrygo/heluo-forge/compare/v0.4.0-alpha-2...v0.4.0-alpha-3
 [0.4.0-alpha-2]: https://github.com/hrygo/heluo-forge/compare/v0.4.0-alpha-1...v0.4.0-alpha-2
 [0.4.0-alpha-1]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.7...v0.4.0-alpha-1
 [0.3.2-alpha-9.7]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.6...v0.3.2-alpha-9.7
