@@ -294,6 +294,19 @@ export function MailEmbeddedChatPane({
     };
   }, []);
 
+  // When the currently open embedded session is still blank (no messages sent yet),
+  // smoothly follow the newly selected clean email so the user doesn't have to click manually.
+  React.useEffect(() => {
+    if (!open || status !== 'ready' || !currentSessionSummary?.blank) return;
+    if (!activeMessage || !activeMessage.id || activeMessage.spamState === 'spam') return;
+    if (activeMessage.id === embedded?.linkedMessageId) return;
+    store.setEmbeddedChatState?.({
+      linkedMessageId: activeMessage.id,
+      linkedFolderId: activeMessage.folderId ?? null,
+      linkedSubject: activeMessage.subject || '（无主题）',
+    });
+  }, [activeMessage, currentSessionSummary?.blank, embedded?.linkedMessageId, open, status, store]);
+
   if (!open || snap.iamDenied) return null;
 
   const canRenderNative = Boolean(
@@ -450,27 +463,17 @@ export function MailEmbeddedChatPane({
     });
   };
 
-  // When the currently open embedded session is still blank (no messages sent yet),
-  // smoothly follow the newly selected clean email so the user doesn't have to click manually.
-  React.useEffect(() => {
-    if (!open || status !== 'ready' || !currentSessionSummary?.blank) return;
-    if (!activeMessage || !activeMessage.id || activeMessage.spamState === 'spam') return;
-    if (activeMessage.id === embedded?.linkedMessageId) return;
-    store.setEmbeddedChatState?.({
-      linkedMessageId: activeMessage.id,
-      linkedFolderId: activeMessage.folderId ?? null,
-      linkedSubject: activeMessage.subject || '（无主题）',
-    });
-  }, [activeMessage, currentSessionSummary?.blank, embedded?.linkedMessageId, open, status, store]);
-
   const canSwitchToActiveMessage = Boolean(
     activeMessage
     && activeMessage.spamState !== 'spam'
     && activeMessage.id
     && activeMessage.id !== embedded?.linkedMessageId,
   );
-  const headline = embedded?.linkedSubject
-    ? `围绕「${embedded.linkedSubject}」开始对话`
+  const compactSubject = embedded?.linkedSubject
+    ? (embedded.linkedSubject.length > 24 ? `${embedded.linkedSubject.slice(0, 24)}…` : embedded.linkedSubject)
+    : '';
+  const headline = compactSubject
+    ? `围绕「${compactSubject}」开始对话`
     : '围绕当前邮件开始对话';
 
   return (

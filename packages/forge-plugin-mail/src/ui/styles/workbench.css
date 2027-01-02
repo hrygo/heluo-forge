@@ -2337,6 +2337,28 @@
   }
 }
 
+@container fmail-root (max-width: 1320px) {
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-todos-layout[data-has-evidence="true"],
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-today-cockpit,
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-evidence-drawer,
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-today-detail {
+    position: static;
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .fmail-root .fmail-workspace-shell[data-embedded-chat-open="true"] .fmail-kb-rail-btn {
+    width: auto;
+  }
+}
+
 /* Scheduled briefing card & read-only shortcut catalog (F10 / F19) */
 .fmail-root .fmail-schedule-card-compact,
 .fmail-settings .fmail-schedule-card-compact {

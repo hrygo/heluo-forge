@@ -828,8 +828,18 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
 
   if (!presence.mounted) return null;
 
-  const isMinimal = layout.tier === 'minimal';
-  const isCompact = layout.tier === 'compact';
+  const anchorPos = anchorState.rect;
+  // Derive effective density tier from the actual available anchor card height
+  // (e.g., centered composer on DSH empty "新对话" screen has ~330px spaceAbove even at 1280x800).
+  const effectiveTier: 'normal' | 'compact' | 'minimal' = pinned
+    ? 'normal'
+    : (anchorPos && anchorPos.maxHeight <= 310
+      ? 'minimal'
+      : (anchorPos && anchorPos.maxHeight <= 460 && layout.tier === 'normal'
+        ? 'compact'
+        : layout.tier));
+  const isMinimal = effectiveTier === 'minimal';
+  const isCompact = effectiveTier === 'compact';
   const showMailZone = pinned || (isMinimal ? minimalTab === 'mail' : true);
   const showPromptZone = !pinned && (isMinimal ? minimalTab === 'prompts' : true);
   const showExpandedPrompts = !pinned && isMinimal && minimalTab === 'prompts';
@@ -847,7 +857,6 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const liveStatusTone = snap.offline ? 'idle' : (!isConnected ? 'warn' : (isSyncing ? 'accent' : 'ok'));
   const liveStatusText = snap.offline ? '离线只读' : (!isConnected ? '需验证' : (isSyncing ? '同步中' : '刚刚同步'));
   const totalAvailableItems = summary?.totalMatching ?? summary?.items?.length ?? 0;
-  const anchorPos = anchorState.rect;
   const vwNow = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
   const awaitingAnchorMeasurement = typeof document !== 'undefined'
     && typeof document.querySelector === 'function'
@@ -871,7 +880,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       ref={layerRef}
       className="fmail-quick-overlay-layer"
       data-pinned={pinned ? 'true' : 'false'}
-      data-tier={layout.tier}
+      data-tier={effectiveTier}
       data-motion={presence.phase}
       data-testid="fmail-quick-overlay"
       onClick={(event) => {

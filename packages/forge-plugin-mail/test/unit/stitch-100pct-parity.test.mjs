@@ -491,3 +491,77 @@ test('P0 client.ts static contract guards: turnTail inject(sessionId) + environm
   assert.ok(src.includes('latestTurnSeqBySession'));
   assert.ok(src.includes('environmentId'));
 });
+
+test('CORP-DSH-PLAN-055 Gate 2 regressions: MailEmbeddedChatPane hook order & compact starters, QuickOverlay anchor-height effectiveTier, and Compose/EmbeddedChat mutual exclusion', async () => {
+  // 1. Static + runtime hook-order guard on MailEmbeddedChatPane (prevents React #310 on open=false -> open=true)
+  const embeddedSrc = readFileSync(join(PKG_ROOT, 'src/ui/MailEmbeddedChatPane.tsx'), 'utf8');
+  const earlyReturnIdx = embeddedSrc.indexOf('if (!open || snap.iamDenied) return null;');
+  assert.ok(earlyReturnIdx > 0, 'MailEmbeddedChatPane must keep early return guard');
+  const afterEarlyReturn = embeddedSrc.slice(earlyReturnIdx);
+  assert.doesNotMatch(
+    afterEarlyReturn,
+    /\bReact\.(useEffect|useLayoutEffect|useMemo|useCallback|useState|useRef)\s*\(/u,
+    'MailEmbeddedChatPane must not invoke React hooks after early return (prevents React Error #310)',
+  );
+
+  // Runtime transition: mount closed (open=false), then open (open=true) with long subject
+  const ui = loadClient();
+  const baseSnap = makeConnectedSnap({
+    embeddedChat: { open: false, status: 'idle', workspaceId: 'ws_1', workspaceTitle: '小原邮件工作区', sessionId: null },
+  });
+  const embeddedStore = makeStore(baseSnap);
+  let ecR;
+  await act(async () => {
+    ecR = TestRenderer.create(React.createElement(ui.MailEmbeddedChatPane, {
+      store: embeddedStore,
+      bridge: null,
+      activeMessage: { id: 'm1', folderId: '1', subject: '【年度架构治理与平台演进】2027年第一季度跨部门协同方案评审与关键里程碑确认通知', spamState: 'clean' },
+    }));
+  });
+  assert.equal(ecR.toJSON(), null, 'Closed MailEmbeddedChatPane renders null');
+
+  await act(async () => {
+    embeddedStore.emit({
+      embeddedChat: {
+        open: true,
+        status: 'ready',
+        workspaceId: 'ws_1',
+        workspaceTitle: '小原邮件工作区',
+        sessionId: 'sid_1',
+        linkedMessageId: 'm1',
+        linkedSubject: '【年度架构治理与平台演进】2027年第一季度跨部门协同方案评审与关键里程碑确认通知',
+      },
+    });
+  });
+  assert.ok(ecR.root.findByProps({ 'data-testid': 'fmail-embedded-chat-pane' }), 'Opening MailEmbeddedChatPane renders cleanly without React #310');
+  await act(async () => { ecR.unmount(); });
+
+  // 2. MailEmbeddedChatPane compact 3-col starter grid & 24-char headline truncation
+  assert.ok(embeddedSrc.includes('embedded.linkedSubject.length > 24'), 'MailEmbeddedChatPane must truncate long subjects in empty headline');
+  const layoutCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/layout.css'), 'utf8');
+  assert.match(layoutCss, /\.fmail-embedded-chat-starter-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/u);
+
+  // 3. QuickOverlay derives effectiveTier from anchorPos.maxHeight & minimal CSS hides secondary bars
+  const quickSrc = readFileSync(join(PKG_ROOT, 'src/ui/QuickOverlay.tsx'), 'utf8');
+  assert.ok(quickSrc.includes('anchorPos && anchorPos.maxHeight <= 310'), 'QuickOverlay must downgrade to minimal when anchor maxHeight <= 310');
+  assert.ok(quickSrc.includes('anchorPos && anchorPos.maxHeight <= 460'), 'QuickOverlay must downgrade to compact when anchor maxHeight <= 460');
+  assert.ok(quickSrc.includes('data-tier={effectiveTier}'), 'QuickOverlay layer must bind data-tier to effectiveTier');
+  const capsuleCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/capsule-overlay.css'), 'utf8');
+  assert.match(capsuleCss, /\.fmail-quick-overlay-layer\[data-tier="minimal"\]\s+\.fmail-quick-scope-bar/u);
+
+  // 4. App.tsx mutual exclusion (openDraftFor / openDraftById close embeddedChat; topbar 小原 guards < 1440px when composeDraft active)
+  const appSrc = readFileSync(join(PKG_ROOT, 'src/ui/App.tsx'), 'utf8');
+  const openDraftByIdBlock = appSrc.slice(appSrc.indexOf('const openDraftById'), appSrc.indexOf('const openDraftFor'));
+  const openDraftForBlock = appSrc.slice(appSrc.indexOf('const openDraftFor'), appSrc.indexOf('const refreshDrafts'));
+  assert.ok(openDraftByIdBlock.includes('store.closeEmbeddedChat?.()'), 'openDraftById must close embeddedChat');
+  assert.ok(openDraftForBlock.includes('store.closeEmbeddedChat?.()'), 'openDraftFor must close embeddedChat');
+  assert.ok(appSrc.includes('请先保存或收起当前草稿，再展开小原对话'), 'topbar 小原 must guard opening over composeDraft at < 1440px');
+
+  // 5. workbench.css collapses multi-column Today/Todos/Knowledge grids when embeddedChat is open at <= 1320px
+  const workbenchCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/workbench.css'), 'utf8');
+  assert.match(
+    workbenchCss,
+    /@container\s+fmail-root\s+\(max-width:\s*1320px\)[\s\S]*?\[data-embedded-chat-open="true"\]\s+\.fmail-todos-layout\[data-has-evidence="true"\]/u,
+    'workbench.css must collapse multi-column workbenches when embeddedChat is open at <= 1320px',
+  );
+});

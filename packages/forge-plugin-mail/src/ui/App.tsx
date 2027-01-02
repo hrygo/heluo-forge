@@ -1290,6 +1290,9 @@ export function App({
       store.announce('该草稿正在发送处理中，暂不可编辑');
       return false;
     }
+    if (store.getSnapshot().embeddedChat?.open) {
+      store.closeEmbeddedChat?.();
+    }
     setComposeDraft(res.data);
     return true;
   }, [store]);
@@ -1298,6 +1301,9 @@ export function App({
     if (composeDraftRef.current) {
       store.announce('请先保存或收起当前草稿');
       return;
+    }
+    if (store.getSnapshot().embeddedChat?.open) {
+      store.closeEmbeddedChat?.();
     }
     if (kind === 'new' && !sourceMessageId) {
       // Lazy creation: never persist blank drafts on opening compose via button or 'c' shortcut.
@@ -2612,6 +2618,10 @@ export function App({
                 const cur = store.getSnapshot().embeddedChat;
                 if (cur?.open) {
                   store.closeEmbeddedChat?.();
+                  return;
+                }
+                if (composeDraftRef.current && typeof window !== 'undefined' && window.innerWidth < 1440) {
+                  store.announce('请先保存或收起当前草稿，再展开小原对话');
                   return;
                 }
                 if (cur?.sessionId && cur?.workspaceId && cur?.status !== 'recovery') {

@@ -2490,10 +2490,10 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 }
 
 .fmail-embedded-chat-starter-grid {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  padding: 10px 12px 6px;
+  padding: 8px 12px 6px;
 }
 
 .fmail-embedded-chat-starter-card {
@@ -2501,7 +2501,8 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: 7px 9px;
   border-radius: var(--fmail-radius-md);
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface-subtle);
@@ -2513,11 +2514,19 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 .fmail-embedded-chat-starter-title {
   font: var(--fmail-font-meta-strong);
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .fmail-embedded-chat-starter-desc {
   font: var(--fmail-font-caption);
   color: var(--fmail-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .fmail-embedded-chat-starter-card:focus-visible {
